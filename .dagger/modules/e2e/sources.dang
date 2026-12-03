@@ -1,0 +1,72 @@
+type ScopeSourcesTest {
+  """
+  Generating from only the files scopeSources lists, and the client modules,
+  writes what generating from the whole workspace writes.
+  """
+  run: Void @check {
+    let files = directory
+      .withNewFile("README.md", "unrelated")
+      .withNewFile("lib/dagger-module.toml", manifest("lib"))
+      .withNewFile("lib/main.dang", "type Lib {}\n")
+      # A module with a manifest, and the legacy config that goes away.
+      .withNewFile("module/dagger-module.toml", manifest("module"))
+      .withNewFile("module/dagger.json", ```json
+        {"name": "module", "engineVersion": "v1.0.0-beta.11", "sdk": {"source": "dang"}}
+        ```)
+      .withNewFile("module/main.dang", "type Module {}\n")
+      # A module that is yet to be started, over a file in its way.
+      .withNewFile("fresh/main.dang", "type Old {}\n")
+      .withNewFile("fresh/notes.txt", "unrelated")
+      .withNewFile("client/dagger-module.toml", manifest("client"))
+      .withNewFile("empty/notes.txt", "unrelated")
+    let full = files.asWorkspace
+    let answer = dangSdk.scopeSources(full, moduleScopes: ["module", "fresh"], clientScopes: ["client", "empty"])
+    assert("scopeSources could not say what generation reads") { answer != null }
+    let listed = answer ?? directory
+    assert("the whole of a workspace was listed") {
+      !listed.exists("README.md") and
+      !listed.exists("module/main.dang") and
+      !listed.exists("fresh/notes.txt")
+    }
+    # The engine adds the sources of the client modules.
+    let narrow = listed.withDirectory("lib", files.directory("lib")).asWorkspace
+
+    let differing = [
+      {{ scope: "module", isModule: true, clients: ["lib"] }},
+      {{ scope: "fresh", isModule: true, clients: ["lib"] }},
+      {{ scope: "client", isModule: false, clients: ["lib"] }},
+      {{ scope: "empty", isModule: false, clients: [] :: [String!]! }},
+    ].filter { case =>
+      generated(full, case.scope, case.isModule, case.clients) !=
+        generated(narrow, case.scope, case.isModule, case.clients)
+    }.map { case => case.scope }
+    assert("generation reads or writes more than scopeSources lists, in: " + differing.join(", ")) {
+      differing.isEmpty
+    }
+    assert("generation wrote nothing to compare") {
+      generated(full, "fresh", true, ["lib"]) != ""
+    }
+    null
+  }
+
+  let manifest(name: String!): String! {
+    "name = " + JSON.encode(name) + "\nengineVersion = \"v1.0.0-beta.11\"\n\n[runtime]\n  source = \"dang\"\n"
+  }
+
+  """
+  Return the patch that generating a scope of a workspace makes.
+  """
+  let generated(ws: Workspace!, scope: String!, isModule: Boolean!, clients: [String!]!): String! {
+    dangSdk(fat: true)
+      .generateScope(
+        ws.withWorkdir(scope),
+        isModule: isModule,
+        name: scope,
+        clients: clients.map { client => ws.moduleSource("/" + client) },
+      )
+      .directory("/")
+      .changes(from: ws.directory("/"))
+      .asPatch
+      .contents
+  }
+}
