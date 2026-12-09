@@ -65,6 +65,42 @@ type DangSdk {
   }
 
   """
+  Return the files that generating these scopes reads or writes, at their paths
+  in the workspace.
+
+  Generation reads and writes the manifests of a scope, and writes the starter
+  source of a module that has no dagger-module.toml yet. It reads client modules
+  through their module sources, which are not listed here.
+
+  `dagger check` calls this to tell whether a change affects the check that
+  generated files are up to date.
+  """
+  scopeSources(ws: Workspace!, moduleScopes: [String!]!, clientScopes: [String!]!): Directory {
+    let scopes = moduleScopes + clientScopes
+    # Every scope at once: a read per scope costs several times as much.
+    let manifests = ws.directory("/", include: scopes.reduce([] :: [String!]!) { found, scope =>
+      found + [inScope(scope, "dagger-module.toml"), inScope(scope, "dagger.json")]
+    })
+    let present = manifests.glob(pattern: "**/*")
+    let starters = moduleScopes
+      .reject { scope => present.contains(inScope(scope, "dagger-module.toml")) }
+      .map { scope => inScope(scope, "main.dang") }
+    if (starters.isEmpty) {
+      manifests
+    } else {
+      manifests.withDirectory(".", ws.directory("/", include: starters))
+    }
+  }
+
+  """
+  Return the path of a file in a scope, from the root of the workspace.
+  """
+  let inScope(scope: String!, file: String!): String! {
+    let base = normalizePath(scope)
+    if (base == ".") { file } else { base + "/" + file }
+  }
+
+  """
   Return true when a path exists in Workspace.cwd.
   """
   let exists(ws: Workspace!, path: String!): Boolean! {
