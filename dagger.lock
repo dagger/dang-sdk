@@ -1,6 +1,6 @@
 [["version","2"]]
-["","git-latest",["github.com/dagger/sdk-helpers"],"refs/tags/v1.0.4",[["version","v1"]]]
-["","git-sha",["github.com/dagger/sdk-helpers","refs/tags/v1.0.4"],"6c883f657933ecb06ae86d56d9cd1f8785346bb1"]
+["","git-latest",["github.com/dagger/sdk-helpers"],"refs/tags/v1.0.14",[["version","v1"]]]
+["","git-sha",["github.com/dagger/sdk-helpers","refs/tags/v1.0.14"],"62b4e39e4c7237c5fa848e9657e1c2a4dc9922c4"]
 ["","git-sha",["https://github.com/containernetworking/plugins","refs/tags/v1.9.0"],"9b3772e1a7abf93cbb7c6526a28bc0d27b830e02"]
 ["","git-sha",["https://github.com/dagger/dagger","refs/heads/sdk-ux-module-max"],"7e6fc93c86f0bf0eebae8c2c74a249c3b5cc451f"]
 ["","git-sha",["https://github.com/dagger/dagger","sdk-ux-module-max"],"7e6fc93c86f0bf0eebae8c2c74a249c3b5cc451f"]
