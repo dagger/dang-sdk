@@ -13,6 +13,12 @@ type ModDeps {
   let ws: Workspace!
 
   """
+  Whether the module has a native manifest, which keeps its dependencies in
+  dang.toml.
+  """
+  let native: Boolean!
+
+  """
   Return dependency names when present, otherwise dependency sources.
   """
   list: [String!]! {
@@ -22,9 +28,12 @@ type ModDeps {
   }
 
   """
-  Add a Dagger dependency to dagger.json.
+  Add a Dagger dependency to dagger.json, or to dang.toml for a native module.
   """
   add(source: String!, name: String! = ""): Changeset! {
+    if (native and name == "") {
+      raise "a native module names each dependency in dang.toml: pass a name"
+    }
     # Write the declared entry verbatim, like dagger.json holds it: dependency
     # sources are module-root-relative strings, and resolving them from module
     # code needs a host session local paths don't have here.
@@ -37,7 +46,8 @@ type ModDeps {
   }
 
   """
-  Remove a Dagger dependency from dagger.json by name or source.
+  Remove a Dagger dependency from dagger.json, or from dang.toml for a native
+  module, by name or source.
   """
   remove(name: String!): Changeset! {
     writeDependencyEntries(
@@ -49,7 +59,7 @@ type ModDeps {
 
   """
   Update one dependency by name or source, or update all remote dependencies in
-  dagger.json.
+  dagger.json, or in dang.toml for a native module.
 
   A dependency answers to the same identifiers the engine matches on: its
   module name, its source, or its source at a version. Naming a version
@@ -73,7 +83,22 @@ type ModDeps {
     # engine's own update refuses local ones for the same reason.
     let updatable = matched.filter { dep => dep.pin != "" }
 
-    if (updatable.length > 0) {
+    if (updatable.length > 0 and native) {
+      # The engine never writes dang.toml, so the new pins are written here.
+      writeDependencyEntries(dependencyEntries.map { entry =>
+        let dep = updatable.find { dep => dep.moduleName == dependencyName(entry) }
+        if (dep == null) {
+          entry
+        } else {
+          let source = if (requestedVersion == "") {
+            dependencySource(entry)
+          } else {
+            sourceRef(dep.asString, dep.version) + "@" + requestedVersion
+          }
+          toString(JSON.encode({{name: dependencyName(entry), source: source, pin: moduleSource(refString: source).pin}}))
+        }
+      })
+    } else if (updatable.length > 0) {
       configChanges(
         src.withDependencies(
           updatable.map { dep =>
@@ -135,10 +160,41 @@ type ModDeps {
   }
 
   """
+  Return dang.toml as a JSON value.
+  """
+  let dangConfig: Dagger.JSONValue! {
+    DangSdk().tomlJSON(ws.withWorkdir(path).file("dang.toml").contents)
+  }
+
+  """
+  Return the path in dang.toml of the Dagger import that serves the modules.
+  """
+  let daggerImportPath: [String!]! {
+    ["imports", DangSdk().daggerImportName(ws.withWorkdir(path))]
+  }
+
+  """
   Return each dependency entry of dagger.json as raw JSON text, straight from
-  the declared config — a plain string entry stays a string.
+  the declared config — a plain string entry stays a string. For a native
+  module, return each dang.toml module as an object with its name.
   """
   let dependencyEntries: [String!]! {
+    if (native) {
+      let daggerImport = dangConfig.field(daggerImportPath)
+      if (daggerImport.fields.contains("modules")) {
+        let modules = daggerImport.field(["modules"])
+        modules.fields.map { name =>
+          toString(modules.field([name]).withField(["name"], json.newString(name)).contents)
+        }
+      } else {
+        []
+      }
+    } else {
+      legacyDependencyEntries
+    }
+  }
+
+  let legacyDependencyEntries: [String!]! {
     let config = json.withContents(ws.file("/" + configPath).contents :: Dagger.JSON!)
     if (config.fields.contains("dependencies") == true) {
       let dependencies = config.field(["dependencies"])
@@ -185,9 +241,39 @@ type ModDeps {
   }
 
   """
-  Stage dagger.json with the given dependency entries as its dependencies.
+  Stage dagger.json with the given dependency entries as its dependencies. For
+  a native module, stage them as the dang.toml modules of the Dagger import.
   """
   let writeDependencyEntries(dependencies: [String!]!): Changeset! {
+    if (native) {
+      writeDangModules(dependencies)
+    } else {
+      writeLegacyDependencyEntries(dependencies)
+    }
+  }
+
+  let writeDangModules(dependencies: [String!]!): Changeset! {
+    let modules = dependencies.reduce(json.withContents("{}" :: Dagger.JSON!)) { modules, dependency =>
+      let name = dependencyName(dependency)
+      if (modules.fields.contains(name)) {
+        raise "dang.toml already has a dependency named " + JSON.encode(name)
+      }
+      # TOML.encode drops nulls, so the name becomes the table key only.
+      modules.withField([name], json.withContents(dependency :: Dagger.JSON!).withField(["name"], json.withContents("null" :: Dagger.JSON!)))
+    }
+    let config = dangConfig.withField(
+      daggerImportPath + ["modules"],
+      if (dependencies.isEmpty) { json.withContents("null" :: Dagger.JSON!) } else { modules },
+    )
+    let sdk = DangSdk()
+    let moduleWs = ws.withWorkdir(path)
+    let edited = directory.withNewFile("dang.toml", TOML.encode(JSON.decode(toString(config.contents)))).file("dang.toml")
+    let written = sdkHelpers.dangConfig(loadToml: edited).withVersion(sdk.nativeDangVersion(moduleWs)).generate(moduleWs)
+    # A changeset is measured from its workspace's cwd, so return to the caller's.
+    sdk.changedConfig(moduleWs, written).withWorkdir(ws.cwd.trimPrefix("/")).changes(ws)
+  }
+
+  let writeLegacyDependencyEntries(dependencies: [String!]!): Changeset! {
     let config = json.withContents(ws.file("/" + configPath).contents :: Dagger.JSON!)
     let updated = config.withField(
       ["dependencies"],
