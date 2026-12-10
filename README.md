@@ -65,10 +65,42 @@ dagger generate
 The SDK creates files only when a module has no `dagger-module.toml`. It keeps
 existing module source during later generation.
 
+A module that requires Dagger v1.0.0-beta.33 or later gets a native manifest.
+The required version is the `dagger` version of the module's `dang.toml`, or
+else its `engineVersion`. A new module requires the running engine's version.
+A native manifest has `[entrypoint] kind = "native"` and no `[runtime]`. The
+module's `dang.toml` declares its Dagger version and its dependencies, which
+keep their configured names, and generation removes `dagger.json`:
+
+```toml
+# dagger-module.toml
+name = "ci"
+
+[entrypoint]
+kind = "native"
+```
+
+```toml
+# dang.toml
+dang = "2.5"
+
+[imports.Dagger]
+dagger = "v1.0.0-beta.33"
+
+[imports.Dagger.modules.prefs]
+source = "../prefs"
+```
+
+A module whose manifest sets `source` or `disableDefaultFunctionCaching` keeps
+the legacy runtime, because a native manifest has neither. Generation prints
+the field that blocks the change.
+
 ## Manage Module Clients
 
 The built-in Dang runtime has no generated client files. This SDK stores the
-complete client set as module dependencies in `dagger-module.toml`.
+complete client set as module dependencies: in `dang.toml` for a native module,
+or in `dagger-module.toml` for a legacy one. Module code calls a client's
+constructor, such as `prefs()`, in either case.
 
 Add, list, update, or remove a module client with the standard commands:
 

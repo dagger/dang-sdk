@@ -4,6 +4,8 @@ End-to-end checks for the Dang SDK helper module.
 type E2e {
   let fixtureRoot: String! = ".dagger/modules/e2e/fixtures"
   let outputRoot: String! = ".dagger/modules/e2e/out"
+  # Generation keeps the legacy runtime for this version on any engine.
+  let legacyDangConfig: String! = "[imports.Dagger]\ndagger = \"v1.0.0-beta.32\"\n"
 
   let lookupModulePath: String! = fixtureRoot + "/lookup/app"
   let lookupNestedPath: String! = lookupModulePath + "/nested"
@@ -177,6 +179,7 @@ type E2e {
     let scoped = ws
       .withDirectory("/" + outputRoot + "/init-module", directory)
       .withWorkdir(outputRoot + "/init-module")
+      .withNewFile("dang.toml", legacyDangConfig)
       .withNewFile("dagger.json", "{\"name\":\"stale\"}\n")
       .withNewFile("keep.txt", "keep\n")
     let generated = dangSdk.generateScope(
@@ -247,6 +250,7 @@ type E2e {
     let scoped = ws
       .withDirectory("/" + outputRoot + "/clients", directory)
       .withWorkdir(outputRoot + "/clients")
+      .withNewFile("dang.toml", legacyDangConfig)
     let target = ws.moduleSource("/" + tomlModulePath)
     let generated = dangSdk.generateScope(
       scoped,
@@ -281,6 +285,7 @@ type E2e {
     let commit = "64645f1967d3dba6fce951dd61ae4acd8d9b0861"
     let target = moduleSource("github.com/dagger/sdk-helpers@main", refPin: commit)
     let input = ws.withNewFile(outputRoot + "/pins/keep.txt", "keep").withWorkdir(outputRoot + "/pins")
+      .withNewFile("dang.toml", legacyDangConfig)
     let unlocked = dangSdk(fat: true).generateScope(input, isModule: true, name: "pins", clients: [target])
     assertNotContains(unlocked.file("dagger-module.toml").contents, "pin =", "default TOML contains a pin")
     assertNotContains(unlocked.file("dagger.json").contents, "\"pin\":", "default JSON contains a pin")
@@ -301,7 +306,7 @@ type E2e {
   """Local dependencies use original names and paths relative to the manifest."""
   generateScopeLocalPathCheck(ws: Workspace!): Void @check {
     let scope = outputRoot + "/local/nested/app"
-    let input = ws.withNewFile(scope + "/keep.txt", "keep").withWorkdir(scope)
+    let input = ws.withNewFile(scope + "/keep.txt", "keep").withWorkdir(scope).withNewFile("dang.toml", legacyDangConfig)
     let target = ws.moduleSource("/" + tomlModulePath).withName("alias")
     let generated = dangSdk(fat: true, lock: true).generateScope(input, isModule: true, name: "local", clients: [target])
     let expected = "../../../../fixtures/lookup-toml/app"
@@ -310,6 +315,70 @@ type E2e {
     assertContains(generated.file("dagger-module.toml").contents, "name = \"lookup-toml-app\"", "original name was lost")
     assertNotContains(generated.file("dagger-module.toml").contents, "pin =", "local dependency has a pin")
     null
+  }
+
+  """
+  A module that requires Dagger v1.0.0-beta.33 or later gets a native manifest,
+  with its version and clients in dang.toml, under their configured names. A
+  module that requires an older version, or sets a field that a native manifest
+  lacks, keeps the legacy runtime.
+  """
+  generateScopeNativeCheck: Void @check {
+    let files = directory
+      .withNewFile("lib/dagger-module.toml", legacyManifest("lib", "v1.0.0-beta.11", ""))
+      .withNewFile("lib/main.dang", "type Lib {}\n")
+    let lib = files.asWorkspace.moduleSource("/lib")
+    let app = files
+      .withNewFile("app/dagger-module.toml", legacyManifest("app", "v1.0.0-beta.33", "include = [\"src/**\"]\n") +
+        "\n[[dependencies]]\nname = \"mylib\"\nsource = \"../lib\"\n")
+      .withNewFile("app/dagger.json", "{\"name\": \"app\", \"engineVersion\": \"v1.0.0-beta.33\", \"sdk\": {\"source\": \"dang\"}}\n")
+      .asWorkspace
+      .withWorkdir("app")
+
+    let native = dangSdk(fat: true).generateScope(app, isModule: true, name: "app", clients: [lib])
+    assert("native manifest is wrong:\n" + native.file("dagger-module.toml").contents) {
+      native.file("dagger-module.toml").contents ==
+        "name = \"app\"\ninclude = [\"src/**\"]\n\n[entrypoint]\nkind = \"native\"\n"
+    }
+    assert("native generation kept dagger.json") { !exists(native, "dagger.json") }
+    assert("dang.toml is wrong:\n" + native.file("dang.toml").contents) {
+      native.file("dang.toml").contents ==
+        "dang = \"2.5\"\n\n[imports]\n[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n" +
+          "[imports.Dagger.modules]\n[imports.Dagger.modules.mylib]\nsource = \"../lib\"\n"
+    }
+    let repeated = dangSdk.generateScope(native, isModule: true, name: "app", clients: [lib])
+    assert("repeated native generation changed the workspace") { repeated.changes(native).isEmpty }
+    let removed = dangSdk.generateScope(native, isModule: true, name: "app", clients: [])
+    assertNotContains(removed.file("dang.toml").contents, "lib", "native generation did not remove an obsolete client")
+    let lowered = native.withNewFile("dang.toml", "[imports.Dagger]\ndagger = \"v1.0.0-beta.32\"\n")
+    let refused = dangSdk.generateScope(lowered, isModule: true, name: "app", clients: [lib])
+      .file("dagger-module.toml").contents rescue { err: Error => err.message }
+    assertContains(refused, "requires Dagger v1.0.0-beta.33 or later", "a native module was lowered below v1.0.0-beta.33")
+
+    let declared = app
+      .withNewFile("dagger-module.toml", legacyManifest("app", "v1.0.0-beta.11", ""))
+      .withNewFile("dang.toml", "dang = \"2.1\"\n\n[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n")
+    let fromDangToml = dangSdk.generateScope(declared, isModule: true, name: "app", clients: [])
+    assertContains(fromDangToml.file("dagger-module.toml").contents, "kind = \"native\"",
+      "the dang.toml Dagger version did not select a native manifest")
+    assertContains(fromDangToml.file("dang.toml").contents, "dang = \"2.1\"", "native generation changed the declared Dang version")
+
+    [
+      legacyManifest("app", "v1.0.0-beta.32", ""),
+      legacyManifest("app", "v1.0.0-beta.33", "source = \"src\"\n"),
+      legacyManifest("app", "v1.0.0-beta.33", "disableDefaultFunctionCaching = true\n"),
+    ].each { manifest =>
+      let legacy = dangSdk.generateScope(app.withNewFile("dagger-module.toml", manifest), isModule: true, name: "app", clients: [lib])
+      assertContains(legacy.file("dagger-module.toml").contents, "[runtime]", "a native manifest replaced:\n" + manifest)
+      assert("legacy generation wrote dang.toml") { !exists(legacy, "dang.toml") }
+    }
+
+    null
+  }
+
+  let legacyManifest(name: String!, engineVersion: String!, fields: String!): String! {
+    "name = " + JSON.encode(name) + "\nengineVersion = " + JSON.encode(engineVersion) + "\n" + fields +
+      "\n[runtime]\nsource = \"dang\"\n"
   }
 
   """
