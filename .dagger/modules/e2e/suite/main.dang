@@ -550,6 +550,36 @@ type E2e {
   }
 
   """
+  A native module lists, adds, and removes its dependencies in dang.toml.
+  """
+  nativeDependencyEditCheck: Void @check {
+    let ws = directory
+      .withNewFile("app/dagger-module.toml", "name = \"app\"\n\n[entrypoint]\nkind = \"native\"\n")
+      .withNewFile("app/dang.toml", "dang = \"2.5\"\n\n[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n\n" +
+        "[imports.Dagger.modules.dep]\nsource = \"../dep\"\npin = \"abc\"\n")
+      .asWorkspace
+    let deps = dangSdk.mod(ws, path: "app", findUp: false).deps
+
+    assert("native dependencies were not listed: " + deps.list.join(", ")) { deps.list == ["dep"] }
+
+    let added = deps.add(source: "../other", name: "other")
+    assertOnlyConfigChanged(added, "app/dang.toml")
+    let addedConfig = added.after.file("app/dang.toml").contents
+    assertContains(addedConfig, "[imports.Dagger.modules.other]\nsource = \"../other\"", "adding did not write a dang.toml module")
+    assertContains(addedConfig, "pin = \"abc\"", "adding lost the pin of another module")
+    assertContains(addedConfig, "dang = \"2.5\"", "adding changed the Dang version")
+
+    let removed = deps.remove(name: "dep")
+    assertOnlyConfigChanged(removed, "app/dang.toml")
+    assertNotContains(removed.after.file("app/dang.toml").contents, "modules", "removing left the module in dang.toml")
+
+    let unnamed = deps.add(source: "../other").modifiedPaths.join(",") rescue { err: Error => err.message }
+    assertContains(unnamed, "pass a name", "adding an unnamed native dependency should fail")
+
+    null
+  }
+
+  """
   Return the error message raised while updating a dependency, or the paths it
   changed when the update unexpectedly succeeds.
   """

@@ -13,6 +13,12 @@ type ModEngine {
   let ws: Workspace!
 
   """
+  Whether the module has a native manifest, which keeps its engine version in
+  dang.toml.
+  """
+  let native: Boolean!
+
+  """
   The Dagger engine version required by this module, without a leading "v".
   """
   required: String! {
@@ -48,8 +54,21 @@ type ModEngine {
   Stage a module source's edited config and return the change.
   """
   let configChanges(src: ModuleSource!): Changeset! {
-    # updatedConfigDirectory carries only the config file, never the rest of the
-    # module, so this has to merge rather than replace.
-    ws.withDirectory("/" + path, src.updatedConfigDirectory.directory(path)).changes(ws)
+    if (native) {
+      let sdk = DangSdk()
+      sdk.requireNativeVersion(src.engineVersion)
+      # The engine never writes dang.toml, so the version is written here.
+      let moduleWs = ws.withWorkdir(path)
+      let written = sdkHelpers.loadDangConfig(moduleWs)
+        .withDaggerImport(sdk.daggerImportName(moduleWs), src.engineVersion)
+        .withVersion(sdk.nativeDangVersion(moduleWs))
+        .generate(moduleWs)
+      # A changeset is measured from its workspace's cwd, so return to the caller's.
+      sdk.changedConfig(moduleWs, written).withWorkdir(ws.cwd.trimPrefix("/")).changes(ws)
+    } else {
+      # updatedConfigDirectory carries only the config file, never the rest of the
+      # module, so this has to merge rather than replace.
+      ws.withDirectory("/" + path, src.updatedConfigDirectory.directory(path)).changes(ws)
+    }
   }
 }

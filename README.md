@@ -113,8 +113,9 @@ dagger module client rm <module>
 
 ## Direct Module Helpers
 
-The module keeps direct helpers for legacy `dagger.json` modules. Calls that
-return a `Changeset` show the diff and ask for confirmation.
+The module keeps direct helpers for legacy `dagger.json` modules. For a native
+module, the helpers read and write `dang.toml` instead. Calls that return a
+`Changeset` show the diff and ask for confirmation.
 
 List dependencies:
 
@@ -129,7 +130,8 @@ dagger call dang-sdk mod --path my-module \
     deps add --source github.com/some/module
 ```
 
-Add with a custom local name:
+Add with a custom local name. A native module needs a name for each
+dependency:
 
 ```sh
 dagger call dang-sdk mod --path my-module \
@@ -164,6 +166,10 @@ dagger call dang-sdk mod --path my-module engine require-current
 # Pin to the latest release the engine knows about
 dagger call dang-sdk mod --path my-module engine require-latest
 ```
+
+For a native module, `require`, `require-current`, and `require-latest` write
+the `dagger` version of `dang.toml`. They refuse a version before
+v1.0.0-beta.33, which cannot load a native module.
 
 See [`dang-sdk.dang`](./dang-sdk.dang) for the full type surface.
 
