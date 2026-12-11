@@ -10,7 +10,8 @@ type DangSdk {
 
   """
   Generate a fat module that includes dagger.json for older engines.
-  By default, generated modules require Dagger v1.0.0-beta.3 or later.
+  By default, generated modules require Dagger v1.0.0-beta.3 or later. A native
+  module has no dagger.json.
   """
   fat: Boolean! = false
 
@@ -68,9 +69,9 @@ type DangSdk {
   Return the files that generating these scopes reads or writes, at their paths
   in the workspace.
 
-  Generation reads and writes the manifests of a scope, and writes the starter
-  source of a module that has no dagger-module.toml yet. It reads client modules
-  through their module sources, which are not listed here.
+  Generation reads and writes the manifests and dang.toml of a scope, and
+  writes the starter source of a module that has no dagger-module.toml yet. It
+  reads client modules through their module sources, which are not listed here.
 
   `dagger check` calls this to tell whether a change affects the check that
   generated files are up to date.
@@ -79,7 +80,7 @@ type DangSdk {
     let scopes = moduleScopes + clientScopes
     # Every scope at once: a read per scope costs several times as much.
     let manifests = ws.directory("/", include: scopes.reduce([] :: [String!]!) { found, scope =>
-      found + [inScope(scope, "dagger-module.toml"), inScope(scope, "dagger.json")]
+      found + [inScope(scope, "dagger-module.toml"), inScope(scope, "dagger.json"), inScope(scope, "dang.toml")]
     })
     let present = manifests.glob(pattern: "**/*")
     let starters = moduleScopes
@@ -110,14 +111,113 @@ type DangSdk {
   """
   Replace the module dependency set with the complete client set.
 
-  Other fields of an existing manifest are kept.
+  A module whose Dagger version is at least nativeVersion gets a native
+  manifest, with its version and dependencies in dang.toml. Other modules keep
+  the legacy runtime. Other fields of an existing manifest are kept.
   """
   let generateScopeClients(ws: Workspace!, name: String!, clients: [ModuleSource!]!): Workspace! {
-    sdkHelpers.loadModuleManifest(ws)
-      .withName(name)
-      .withLegacyDangRuntime
-      .withLegacyRuntimeDependencies(modules: clients)
-      .generate(ws, lock: lock, legacyJson: fat)
+    let manifest = sdkHelpers.loadModuleManifest(ws).withName(name)
+    let legacy = manifest.withLegacyDangRuntime.withLegacyRuntimeDependencies(modules: clients)
+    let config = sdkHelpers.loadDangConfig(ws)
+    let legacyFields = tomlJSON(legacy.generate(ws).file("dagger-module.toml").contents)
+    let version = config.daggerImports.{{version}}.map { i => i.version ?? "" }.filter { v => v != "" }[0] ??
+      legacyFields.field(["engineVersion"]).asString
+    let blocker = ["source", "disableDefaultFunctionCaching"].find { field => legacyFields.fields.contains(field) }
+    if (isNative(ws)) {
+      requireNativeVersion(version)
+    }
+    if (!supportsNative(version)) {
+      legacy.generate(ws, lock: lock, legacyJson: fat)
+    } else if (blocker != null) {
+      print("dang-sdk: " + name + " keeps the legacy runtime: a native manifest has no " + (blocker ?? ""))
+      legacy.generate(ws, lock: lock, legacyJson: fat)
+    } else {
+      let importName = daggerImportName(ws)
+      let native = config.withDaggerImport(importName, version)
+        .withDaggerModules(ws, importName, clients, manifest: manifest, lock: lock)
+        .withVersion(nativeDangVersion(ws))
+      manifest.withNativeEntrypoint.generate(changedConfig(ws, native.generate(ws)), legacyJson: false)
+    }
+  }
+
+  """
+  The first Dagger version whose engine loads a native Dang module.
+  """
+  let nativeVersion: String! = "v1.0.0-beta.33"
+
+  """
+  Return true when a Dagger version is nativeVersion or later, by semantic
+  version precedence: unlike the engine's base-version gates, v1.0.0-beta.32 is
+  older than v1.0.0-beta.33.
+  """
+  let supportsNative(version: String!): Boolean! {
+    version.containsMatch(Regexp(
+      "^v?(([2-9]|[1-9][0-9]+)\\.[0-9]+\\.[0-9]+|1\\.([1-9][0-9]*\\.[0-9]+|0\\.[1-9][0-9]*|0\\.0($|\\+|-(" +
+        "beta\\.(3[3-9]|[4-9][0-9]|[1-9][0-9]{2,}|[0-9]*[A-Za-z-])|beta[0-9A-Za-z-]|bet[b-z]|be[u-z]|b[f-z]|[c-z]))))",
+    ))
+  }
+
+  """
+  Raise unless a Dagger version can load a native module.
+  """
+  let requireNativeVersion(version: String!): Void {
+    if (!supportsNative(version)) {
+      raise "a native module requires Dagger " + nativeVersion + " or later, not " + version
+    }
+    null
+  }
+
+  """
+  Return true when the dagger-module.toml at ws.cwd has a native entrypoint.
+  """
+  let isNative(ws: Workspace!): Boolean! {
+    let manifest = tomlJSON(if (exists(ws, "dagger-module.toml")) { ws.file("dagger-module.toml").contents } else { "" })
+    manifest.fields.contains("entrypoint") and
+      manifest.field(["entrypoint"]).fields.contains("kind") and
+      manifest.field(["entrypoint", "kind"]).asString == "native"
+  }
+
+  """
+  Return the name of the import in the dang.toml at ws.cwd that declares a
+  Dagger version, or "Dagger" when none does.
+  """
+  let daggerImportName(ws: Workspace!): String! {
+    sdkHelpers.loadDangConfig(ws).daggerImports.{{name, version}}
+      .filter { i => i.version != null }
+      .map { i => i.name }[0] ?? "Dagger"
+  }
+
+  """
+  Return the Dang version of a native module from the dang.toml at ws.cwd.
+
+  DangConfig writes Dang 2.1 when none is declared, but the engine reads an
+  undeclared native module as Dang 2.5.
+  """
+  let nativeDangVersion(ws: Workspace!): String! {
+    let config = tomlJSON(dangToml(ws))
+    if (config.fields.contains("dang")) { config.field(["dang"]).asString } else { "2.5" }
+  }
+
+  """
+  Return written, or ws when the dang.toml at their cwd holds the same
+  settings in both.
+  """
+  let changedConfig(ws: Workspace!, written: Workspace!): Workspace! {
+    if (TOML.encode(TOML.decode(dangToml(written))) == TOML.encode(TOML.decode(dangToml(ws)))) { ws } else { written }
+  }
+
+  """
+  Return the contents of the dang.toml at ws.cwd, or an empty string.
+  """
+  let dangToml(ws: Workspace!): String! {
+    if (exists(ws, "dang.toml")) { ws.file("dang.toml").contents } else { "" }
+  }
+
+  """
+  Decode TOML contents as a JSON value.
+  """
+  let tomlJSON(contents: String!): Dagger.JSONValue! {
+    json.withContents(JSON.encode(TOML.decode(contents)) :: Dagger.JSON!)
   }
 
   """
