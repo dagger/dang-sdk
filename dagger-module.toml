@@ -6,4 +6,4 @@ source = "dang"
 
 [[dependencies]]
 name = "sdk-helpers"
-source = "dagger.io/sdk/helpers@v1"
+source = "github.com/dagger/sdk-helpers@62b4e39e4c7237c5fa848e9657e1c2a4dc9922c4"
