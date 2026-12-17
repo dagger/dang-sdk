@@ -38,9 +38,8 @@ type Item { pub name: String! }
 one item. You can omit these two directives if you name the members `keys` and
 `get`.
 
-The engine exposes `keys`, `get`, `list`, and `subset` to callers. It exposes
-the other collection functions under `batch`. Each batch function runs once
-for the selected collection.
+The engine exposes `keys`, `get`, `list`, and `subset` to callers, next to the
+other collection functions.
 
 Run this query:
 
@@ -51,7 +50,8 @@ dagger api query -m .dagger/modules/collections <<'GRAPHQL'
     subset(keys: ["b"]) {
       keys
       list { name }
-      batch { added removed }
+      added
+      removed
     }
   }
 }
@@ -66,9 +66,9 @@ before a function runs. The engine compares current keys with original keys.
 This includes changes made by `subset` and by module functions.
 
 For example, after `subset(keys: ["b"])`, calling
-`batch.change(names: ["b", "d"])` keeps the original keys as the base.
-Its next batch call sees added key `d` and removed keys `a` and `c`.
-Calling `batch.fresh` constructs a new collection with no changes from its base.
+`change(names: ["b", "d"])` keeps the original keys as the base.
+The collection it returns sees added key `d` and removed keys `a` and `c`.
+Calling `fresh` constructs a new collection with no changes from its base.
 
 The [collection check](../.dagger/modules/e2e/collections.dang) runs SDK generation
 and checks these cases with the [example module](../.dagger/modules/e2e/fixtures/collections/main.dang).

@@ -28,11 +28,9 @@ type CollectionsTest {
         { items { subset(keys: ["b"]) {
           keys
           list { name }
-          batch {
-            removed
-            change(names: ["b", "d"]) { batch { added removed } }
-            fresh { batch { added removed } }
-          }
+          removed
+          change(names: ["b", "d"]) { added removed }
+          fresh { added removed }
         } } }
         ```
     ).stdout
@@ -40,16 +38,15 @@ type CollectionsTest {
     assert("subset keys changed") { strings(selected.field(["keys"])) == ["b"] }
     let items: [{{name: String!}}!]! = JSON.decode(toString(selected.field(["list"]).contents))
     assert("list did not use selected keys") { items.map { _.name } == ["b"] }
-    let batch = selected.field(["batch"])
     assert("subset delta lost the original keys") {
-      strings(batch.field(["removed"])) == ["a", "c"]
+      strings(selected.field(["removed"])) == ["a", "c"]
     }
-    let changed = batch.field(["change", "batch"])
+    let changed = selected.field(["change"])
     assert("module key changes lost the base") {
       strings(changed.field(["added"])) == ["d"] and
       strings(changed.field(["removed"])) == ["a", "c"]
     }
-    let fresh = batch.field(["fresh", "batch"])
+    let fresh = selected.field(["fresh"])
     assert("new collection retained the old base") {
       strings(fresh.field(["added"])) == [] and
       strings(fresh.field(["removed"])) == []
