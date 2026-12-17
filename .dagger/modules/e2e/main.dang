@@ -110,7 +110,7 @@ type E2e {
         ".",
         "check",
       ])
-      .withExec(["dagger", "-W", ".", "-m", modulePath, "-y", "call", "my-generate"])
+      .withExec(["dagger", "-W", ".", "-m", modulePath, "-y", "generate"])
       .withExec(["dagger", "-W", ".", "-m", modulePath, "check"])
     let output = verified
       .withExec([
