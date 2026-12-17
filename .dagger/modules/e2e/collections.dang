@@ -1,6 +1,6 @@
 type CollectionsTest {
   """Engine commit with collection projection and base state support."""
-  engineRef: String! = "01502c46df980b1365d4fbbdd3fece3d31ecc8a9"
+  engineRef: String! = "5029f77a415816d01ae0c58fa6d70403ff884145"
 
   """SDK generation preserves collection declarations and their runtime state."""
   run(ws: Workspace!): Void @check {
