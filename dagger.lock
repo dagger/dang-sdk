@@ -7,6 +7,7 @@
 ["","git-latest",["github.com/dagger/go",["version","v0.7.0"]],"refs/tags/v0.7.0"]
 ["","git-latest",["github.com/dagger/sdk-helpers",["version","v1"]],"refs/tags/v1.0.15"]
 ["","git-latest",["github.com/dagger/sdk-helpers",["version","v1.0.13"]],"refs/tags/v1.0.13"]
+["","git-latest",["github.com/dagger/sdk-helpers",["version","v1.0.15"]],"refs/tags/v1.0.15"]
 ["","git-sha",["github.com/containernetworking/plugins","refs/tags/v1.9.0"],"9b3772e1a7abf93cbb7c6526a28bc0d27b830e02"]
 ["","git-sha",["github.com/dagger/dagger","refs/heads/sdk-ux-module-max"],"7e6fc93c86f0bf0eebae8c2c74a249c3b5cc451f"]
 ["","git-sha",["github.com/dagger/dagger","sdk-ux-module-max"],"7e6fc93c86f0bf0eebae8c2c74a249c3b5cc451f"]
