@@ -6,7 +6,7 @@ engineVersion = "v1.0.0-0"
 
 [[dependencies]]
   name = "dagger-dev"
-  source = "github.com/dagger/dagger/.dagger/modules/dagger-dev@a349dcee151e6d33cb7af902cba1af58c468a0b3"
+  source = "github.com/dagger/dagger/.dagger/modules/dagger-dev@01502c46df980b1365d4fbbdd3fece3d31ecc8a9"
 
 [[dependencies]]
   name = "dang-sdk"
