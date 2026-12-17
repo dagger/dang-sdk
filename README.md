@@ -49,7 +49,8 @@ dagger module init dang --name my-module --fat
 ```
 
 Later generation creates or removes `dagger.json` when the effective `fat`
-setting changes.
+setting changes. A native module never has `dagger.json`, with or without
+`--fat`.
 
 See [Collections](docs/collections.md) to write a module with dynamic keys,
 item lookup, batch functions, and key changes.

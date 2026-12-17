@@ -63,6 +63,9 @@ type E2e {
     assert("module init wrote dagger.json by default") {
       !initialized.exists("/work/" + modulePath + "/dagger.json")
     }
+    assert("module init did not write a native manifest") {
+      initialized.file("/work/" + modulePath + "/dagger-module.toml").contents.contains("[entrypoint]\nkind = \"native\"\n")
+    }
 
     let fat = initialized.withExec([
       "dagger",
@@ -78,8 +81,8 @@ type E2e {
       modulePath,
       "--fat",
     ])
-    assert("fat generation did not create dagger.json") {
-      fat.exists("/work/" + modulePath + "/dagger.json")
+    assert("fat generation created dagger.json for a native module") {
+      !fat.exists("/work/" + modulePath + "/dagger.json")
     }
 
     let thin = fat.withExec([
@@ -96,7 +99,7 @@ type E2e {
       modulePath,
       "--fat=false",
     ])
-    assert("thin generation did not remove dagger.json") {
+    assert("thin generation created dagger.json for a native module") {
       !thin.exists("/work/" + modulePath + "/dagger.json")
     }
 
