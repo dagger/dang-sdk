@@ -9,9 +9,7 @@ type DangSdk {
   template: String! = "minimal"
 
   """
-  Generate a fat module that includes dagger.json for older engines.
-  By default, generated modules require Dagger v1.0.0-beta.3 or later. A native
-  module has no dagger.json.
+  Has no effect: a module with a Dang entrypoint has no dagger.json.
   """
   fat: Boolean! = false
 
@@ -19,7 +17,9 @@ type DangSdk {
   lock: Boolean! = false
 
   """
-  Find the nearest Dang module root for client generation from Workspace.cwd.
+  Find the scope for client generation from Workspace.cwd: the nearest Dang
+  module root, or its generic entrypoint directory when the entrypoint's
+  dang.toml is the nearest one, so that clients go to the nearest dang.toml.
   """
   findClientRoot(ws: Workspace!): String {
     let found = ws.findUp("dagger-module.toml")
@@ -28,16 +28,42 @@ type DangSdk {
     } else {
       let base = configDir(found, "dagger-module.toml")
       let runtime = ws.moduleSource("/" + base).sdk.source rescue { err: Error! => "" }
-      if (runtime == "dang") { base } else { null }
+      if (runtime == "dang") { nearestClientRoot(ws, base) } else { null }
     }
+  }
+
+  """
+  Return the generic entrypoint directory of the module at base when the
+  nearest dang.toml from Workspace.cwd is its own, or else base.
+  """
+  let nearestClientRoot(ws: Workspace!, base: String!): String! {
+    let manifests = ws.directory("/", include: [inScope(base, "dagger-module.toml"), inScope(base, "dagger.json")])
+    let entrypoint = inScope(base, inScope(codeDir(manifestValue(manifests, base)), entrypointPath))
+    let config = ws.findUp("dang.toml")
+    if (config == null) {
+      base
+    } else if (configDir(config, "dang.toml") == entrypoint and isGenericEntrypoint(ws.withWorkdir(entrypoint))) {
+      entrypoint
+    } else {
+      base
+    }
+  }
+
+  """
+  Return true when Workspace.cwd is a generic entrypoint directory: the clients
+  of its scope are the entrypoint's own dependencies.
+  """
+  let isGenericEntrypoint(ws: Workspace!): Boolean! {
+    exists(ws, "dang.toml") and exists(ws, "entrypoint.dang")
   }
 
   """
   Generate one Dang SDK scope.
 
-  A new module gets current and legacy manifests plus starter source. Existing
-  module source is preserved. Module clients are stored as dependencies because
-  the built-in Dang runtime does not generate client files.
+  A new module gets a manifest, a generic Dang entrypoint and starter source.
+  Existing module source is preserved. Module clients are stored as
+  dependencies in dang.toml because the built-in Dang runtime does not
+  generate client files.
   """
   generateScope(
     ws: Workspace!,
@@ -55,7 +81,10 @@ type DangSdk {
     }
 
     if (!hasManifest and !isModule) {
-      if (clients.length > 0) {
+      if (isGenericEntrypoint(ws)) {
+        let importName = daggerImportName(ws)
+        changedConfig(ws, sdkHelpers.loadDangConfig(ws).withDaggerModules(ws, importName, clients, lock: lock).generate(ws))
+      } else if (clients.length > 0) {
         raise "Dang clients require a Dang module in the scope"
       } else {
         initialized
@@ -69,7 +98,8 @@ type DangSdk {
   Return the files that generating these scopes reads or writes, at their paths
   in the workspace.
 
-  Generation reads and writes the manifests and dang.toml of a scope, and
+  Generation reads and writes the manifests and dang.toml of a scope, the
+  dang.toml of a module's code directory and its entrypoint directory, and
   writes the starter source of a module that has no dagger-module.toml yet. It
   reads client modules through their module sources, which are not listed here.
 
@@ -80,17 +110,18 @@ type DangSdk {
     let scopes = moduleScopes + clientScopes
     # Every scope at once: a read per scope costs several times as much.
     let manifests = ws.directory("/", include: scopes.reduce([] :: [String!]!) { found, scope =>
-      found + [inScope(scope, "dagger-module.toml"), inScope(scope, "dagger.json"), inScope(scope, "dang.toml")]
+      found + ["dagger-module.toml", "dagger.json", "dang.toml", "entrypoint.dang"].map { file => inScope(scope, file) }
     })
     let present = manifests.glob(pattern: "**/*")
     let starters = moduleScopes
       .reject { scope => present.contains(inScope(scope, "dagger-module.toml")) }
       .map { scope => inScope(scope, "main.dang") }
-    if (starters.isEmpty) {
-      manifests
-    } else {
-      manifests.withDirectory(".", ws.directory("/", include: starters))
+    let generated = moduleScopes.reduce([] :: [String!]!) { found, scope =>
+      let code = codeDir(manifestValue(manifests, scope))
+      found + configDirs(code).map { dir => inScope(inScope(scope, dir), "dang.toml") } +
+        ["dang.toml", "entrypoint.dang"].map { file => inScope(inScope(scope, code), entrypointPath + "/" + file) }
     }
+    manifests.withDirectory(".", ws.directory("/", include: starters + generated))
   }
 
   """
@@ -98,7 +129,7 @@ type DangSdk {
   """
   let inScope(scope: String!, file: String!): String! {
     let base = normalizePath(scope)
-    if (base == ".") { file } else { base + "/" + file }
+    if (base == ".") { file } else if (file == ".") { base } else { base + "/" + file }
   }
 
   """
@@ -109,43 +140,200 @@ type DangSdk {
   }
 
   """
-  Replace the module dependency set with the complete client set.
+  Write the module's generic Dang entrypoint and replace its dependency set
+  with the complete client set.
 
-  A module whose Dagger version is at least nativeVersion gets a native
-  manifest, with its version and dependencies in dang.toml. Other modules keep
-  the legacy runtime. Other fields of an existing manifest are kept.
+  A native or legacy module migrates: its manifest names the entrypoint
+  directory, and both dang.toml files require entrypointVersion. Module code
+  stays in the code directory. entrypoint.dang is written once, its sources
+  from the manifest's include patterns that reach outside the module, and is
+  the user's afterwards: an edited sources stays, and so would types,
+  description or call that an older dang-sdk wrote.
   """
   let generateScopeClients(ws: Workspace!, name: String!, clients: [ModuleSource!]!): Workspace! {
     let manifest = sdkHelpers.loadModuleManifest(ws).withName(name)
-    let legacy = manifest.withLegacyDangRuntime.withLegacyRuntimeDependencies(modules: clients)
-    let config = sdkHelpers.loadDangConfig(ws)
-    let legacyFields = tomlJSON(legacy.generate(ws).file("dagger-module.toml").contents)
-    let version = config.daggerImports.{{version}}.map { i => i.version ?? "" }.filter { v => v != "" }[0] ??
-      legacyFields.field(["engineVersion"]).asString
-    # The engine ignores include in a native manifest, which sees only the module directory.
-    let includesOutside = if (legacyFields.fields.contains("include")) {
-      legacyFields.field(["include"]).asArray.{{asString}}.map { p => p.asString }
-        .filter { p => !p.hasPrefix("!") and p.containsMatch(`(^|/)\.\.(/|$)`) }.length > 0
+    let fields = manifestValue(ws.directory(".", include: ["dagger-module.toml", "dagger.json"]), ".")
+    let code = codeDir(fields)
+    let entrypoint = inScope(code, entrypointPath)
+    let declared = if (fields.fields.contains("entrypoint")) { fields.field(["entrypoint"]) } else { tomlJSON("") }
+    let kind = if (declared.fields.contains("kind")) { declared.field(["kind"]).asString } else { "" }
+    if (kind != "" and kind != "native" and entrypointSource(fields) != entrypoint) {
+      raise "dang-sdk: " + name + " has an entrypoint that dang-sdk does not generate: " + entrypointSource(fields)
+    }
+    if (fields.fields.contains("disableDefaultFunctionCaching")) {
+      print("dang-sdk: " + name + " drops disableDefaultFunctionCaching: a Dang entrypoint has none")
+    }
+    let includes = if (fields.fields.contains("include")) {
+      fields.field(["include"]).asArray.{{asString}}.map { p => p.asString }
     } else {
-      false
+      [] :: [String!]!
     }
-    let blocker = ["source", "disableDefaultFunctionCaching"].find { field => legacyFields.fields.contains(field) } ??
-      (if (includesOutside) { "include" } else { null })
-    if (isNative(ws)) {
-      requireNativeVersion(version)
-    }
-    if (!supportsNative(version)) {
-      legacy.generate(ws, lock: lock, legacyJson: fat)
-    } else if (blocker != null) {
-      print("dang-sdk: " + name + " keeps the legacy runtime: a native manifest has no " + (blocker ?? ""))
-      legacy.generate(ws, lock: lock, legacyJson: fat)
+
+    let moduleDir = normalizePath(ws.cwd)
+    let codeWs = ws.withWorkdir(inScope(moduleDir, moduleConfigDir(ws, code)))
+    let importName = daggerImportName(codeWs)
+    let moduleConfig = sdkHelpers.loadDangConfig(codeWs)
+      .withDaggerImport(importName, entrypointVersion)
+      .withDaggerModules(codeWs, importName, clients, manifest: manifest, lock: lock)
+      .withVersion(entrypointDangVersion)
+    let configured = changedConfig(codeWs, moduleConfig.generate(codeWs))
+    let entrypointWs = configured.withWorkdir(inScope(moduleDir, entrypoint))
+    let entrypointConfig = sdkHelpers.loadDangConfig(entrypointWs)
+      .withVersion(entrypointDangVersion)
+      .withDaggerImport("Dagger", entrypointVersion)
+    let written = changedConfig(entrypointWs, entrypointConfig.generate(entrypointWs))
+    let withEntrypoint = if (!exists(written, "entrypoint.dang")) {
+      written.withNewFile("entrypoint.dang", entrypointTemplate(includes))
     } else {
-      let importName = daggerImportName(ws)
-      let native = config.withDaggerImport(importName, version)
-        .withDaggerModules(ws, importName, clients, manifest: manifest, lock: lock)
-        .withVersion(nativeDangVersion(ws))
-      manifest.withoutLegacyFields.withNativeEntrypoint.generate(changedConfig(ws, native.generate(ws)), legacyJson: false)
+      if (!written.file("entrypoint.dang").contents.contains(forwarding)) {
+        print("dang-sdk: " + name + " keeps its edited " + inScope(entrypoint, "entrypoint.dang") +
+          ", whose types, description or call may be stale: delete it to regenerate")
+      }
+      written
     }
+    # withNativeEntrypoint drops the fields that a version 2 manifest lacks.
+    manifest.withNativeEntrypoint.withoutLegacyFields.withDangEntrypoint(entrypoint)
+      .generate(withEntrypoint.withWorkdir(moduleDir), legacyJson: false)
+  }
+
+  """
+  The path of the generic entrypoint directory in a module's code directory.
+  """
+  let entrypointPath: String! = "internal/dagger/entrypoint"
+
+  """
+  The Dagger version that both dang.toml files of a generated module require:
+  the first release whose engine serves moduleReflect.
+  """
+  let entrypointVersion: String! = "v1.0.0-beta.34"
+
+  """
+  The Dang version of the generic entrypoint, which the engine also evaluates
+  the module's code at.
+  """
+  let entrypointDangVersion: String! = "2.5"
+
+  """
+  Return the manifest of a scope in dir as a JSON value: dagger-module.toml, or
+  else dagger.json, or else an empty object.
+  """
+  let manifestValue(dir: Directory!, scope: String!): Dagger.JSONValue! {
+    let toml = inScope(scope, "dagger-module.toml")
+    let legacy = inScope(scope, "dagger.json")
+    if (dir.exists(toml)) {
+      tomlJSON(dir.file(toml).contents)
+    } else if (dir.exists(legacy)) {
+      json.withContents(dir.file(legacy).contents :: Dagger.JSON!)
+    } else {
+      tomlJSON("")
+    }
+  }
+
+  """
+  Return the entrypoint source of a manifest, or an empty string.
+  """
+  let entrypointSource(manifest: Dagger.JSONValue!): String! {
+    if (manifest.fields.contains("entrypoint") and manifest.field(["entrypoint"]).fields.contains("source")) {
+      normalizePath(manifest.field(["entrypoint", "source"]).asString)
+    } else {
+      ""
+    }
+  }
+
+  """
+  Return the module's code directory, relative to the module directory: the
+  entrypoint source without entrypointPath, or else a legacy manifest's source,
+  or else ".".
+  """
+  let codeDir(manifest: Dagger.JSONValue!): String! {
+    let source = entrypointSource(manifest)
+    if (source.hasSuffix("/" + entrypointPath)) {
+      source.trimSuffix("/" + entrypointPath)
+    } else if (source == "" and manifest.fields.contains("source")) {
+      normalizePath(manifest.field(["source"]).asString)
+    } else {
+      "."
+    }
+  }
+
+  """
+  Return the directories from a code directory up to the module directory,
+  nearest first.
+  """
+  let configDirs(code: String!): [String!]! {
+    let parts = if (code == ".") { [] :: [String!]! } else { code.split("/") }
+    parts.map { part, index => parts.takeFirst(parts.length - index).join("/") } + ["."]
+  }
+
+  """
+  Return the directory, relative to the module directory at ws.cwd, of the
+  dang.toml that declares the module's dependencies: the nearest one from the
+  code directory up to the module directory, as the engine finds it, or else
+  the code directory.
+  """
+  let moduleConfigDir(ws: Workspace!, code: String!): String! {
+    configDirs(code).find { dir => exists(ws, inScope(dir, "dang.toml")) } ?? code
+  }
+
+  """
+  Render the generic entrypoint. Its sources returns the module directory, its
+  dang.toml files even when gitignored, because the engine reads them from
+  what sources returns, plus the files that include patterns reaching outside
+  it name, each read from the directory its leading ".." segments name.
+  Exclusions are not carried over.
+  """
+  let entrypointTemplate(includes: [String!]!): String! {
+    let outside = includes.filter { p => !p.hasPrefix("!") and p.containsMatch(`(^|/)\.\.(/|$)`) }
+    let anchors = outside.map { p => includeAnchor(p) }.reduce([] :: [String!]!) { found, anchor =>
+      if (found.contains(anchor)) { found } else { found + [anchor] }
+    }
+    let reads = anchors.map { anchor =>
+      let patterns = outside.filter { p => includeAnchor(p) == anchor }.map { p => p.trimPrefix(anchor + "/") }
+      "\n      .withDirectory(workspace.cwd + " + JSON.encode("/" + anchor) + ", workspace.directory(" + JSON.encode(anchor) +
+        ", include: " + JSON.encode(patterns) + ", gitignore: true))"
+    }
+    "# Written by dagger generate when missing, and never rewritten: edit sources\n" +
+      "# to change the files the module loads.\n" +
+      "type Entrypoint implements ModuleEntrypoint {\n" +
+      "  pub sources(workspace: Workspace!): Directory! {\n    directory\n" +
+      "      .withDirectory(workspace.cwd, workspace.directory(\".\", gitignore: true))\n" +
+      "      .withDirectory(workspace.cwd, workspace.directory(\".\", include: [\"**/dang.toml\"], gitignore: false))" +
+      reads.join("") + "\n  }\n\n" + forwarding
+  }
+
+  """
+  The end of the generic entrypoint: its types, description and call forward
+  to moduleReflect, which the engine serves to SDK entrypoints.
+  """
+  let forwarding: String! {
+    ````dang
+      pub types: [TypeDef!]! {
+        moduleReflect.typeDefIndexes.map { i => moduleReflect.typeDef(index: i) }
+      }
+
+      pub description: String! {
+        moduleReflect.description
+      }
+
+      pub call(receiverType: String!, receiverValue: JSON, fnName: String!, fnArgs: JSON!, callDigest: String): JSON! {
+        (moduleReflect.call(
+          receiverType: receiverType,
+          receiverValue: (receiverValue :: Dagger.JSON),
+          fnName: fnName,
+          fnArgs: (fnArgs :: Dagger.JSON!),
+        ) :: JSON!)
+      }
+    }
+    ```` + "\n"
+  }
+
+  """
+  Return the leading ".." segments of an include pattern, such as "../.." for
+  "../../shared/**", or "." when it has none.
+  """
+  let includeAnchor(pattern: String!): String! {
+    let rest = pattern.splitMatches(`^(\.\./)+`)[1]
+    if (rest == null) { "." } else { pattern.trimSuffix(rest ?? "").trimSuffix("/") }
   }
 
   """

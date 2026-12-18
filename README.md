@@ -32,9 +32,9 @@ different location with `--path`:
 dagger module init dang --name my-module --path some/dir/my-module
 ```
 
-`module init` writes `dagger-module.toml` and the minimal `main.dang` template.
-The engine records the scope in `dagger.toml`. Generated modules require Dagger
-v1.0.0-beta.3 or later by default.
+`module init` writes `dagger-module.toml`, the generic Dang entrypoint, and the
+minimal `main.dang` template. The engine records the scope in `dagger.toml`.
+This SDK and the modules it generates require Dagger v1.0.0-beta.34 or later.
 
 The template is an SDK scope setting. The only current value is `minimal`:
 
@@ -42,15 +42,7 @@ The template is an SDK scope setting. The only current value is `minimal`:
 dagger module init dang --name my-module --template minimal
 ```
 
-Use `--fat` to also write `dagger.json` for older engines:
-
-```sh
-dagger module init dang --name my-module --fat
-```
-
-Later generation creates or removes `dagger.json` when the effective `fat`
-setting changes. A native module never has `dagger.json`, with or without
-`--fat`.
+A generated module has no `dagger.json`. The `fat` setting has no effect.
 
 See [Collections](docs/collections.md) to write a module with dynamic keys,
 item lookup, batch functions, and key changes.
@@ -63,22 +55,29 @@ The engine calls `generateScope` for each recorded Dang scope:
 dagger generate
 ```
 
-The SDK creates files only when a module has no `dagger-module.toml`. It keeps
-existing module source during later generation.
+The SDK writes the starter `main.dang` only when a module has no
+`dagger-module.toml`. It keeps existing module source during later generation.
 
-A module that requires Dagger v1.0.0-beta.33 or later gets a native manifest.
-The required version is the `dagger` version of the module's `dang.toml`, or
-else its `engineVersion`. A new module requires the running engine's version.
-A native manifest has `[entrypoint] kind = "native"` and no `[runtime]`. The
-module's `dang.toml` declares its Dagger version and its dependencies, which
-keep their configured names, and generation removes `dagger.json`:
+Every module gets a manifest that names the generic Dang entrypoint directory,
+`internal/dagger/entrypoint`, in the module's code directory:
+
+```
+ci/
+  dagger-module.toml
+  dang.toml                     the module's dependencies
+  main.dang                     the module's code
+  internal/dagger/entrypoint/
+    dang.toml                   the Dang and Dagger versions
+    entrypoint.dang             written once, then yours
+```
 
 ```toml
 # dagger-module.toml
 name = "ci"
 
 [entrypoint]
-kind = "native"
+kind = "dang"
+source = "internal/dagger/entrypoint"
 ```
 
 ```toml
@@ -86,24 +85,40 @@ kind = "native"
 dang = "2.5"
 
 [imports.Dagger]
-dagger = "v1.0.0-beta.33"
+dagger = "v1.0.0-beta.34"
 
 [imports.Dagger.modules.prefs]
 source = "../prefs"
 ```
 
-A module whose manifest sets `source` or `disableDefaultFunctionCaching`, or
-whose `include` reaches outside the module directory (such as `../shared/**`),
-keeps the legacy runtime, because a native manifest supports none of them.
-Generation prints the field that blocks the change. A native manifest has no
-`include`: the engine loads only the module directory.
+`entrypoint.dang` forwards the module's types and calls to the engine, which
+runs `main.dang` as it runs a native module, and its `sources` returns the
+files the module loads. Both `dang.toml` files require
+the Dagger version this SDK targets; the entrypoint's one sets the Dang and
+Dagger versions of the module's code too.
+
+Generation migrates a module with `[entrypoint] kind = "native"` or a legacy
+`[runtime]` to this layout, whatever version it requires, and removes
+`dagger.json`. Dependencies keep their configured names. A legacy `source`
+subdirectory stays the code directory: its manifest names
+`src/internal/dagger/entrypoint`, and the module's `dang.toml` goes in `src`.
+
+Generation writes `entrypoint.dang` only when it is missing. Its `sources`
+reads the module directory, plus what the legacy `include` patterns that reach
+outside the module directory (such as `../shared/**`) name. Edit `sources` to
+add or remove files. When the rest of the file differs from what this SDK
+generates, generation says so and leaves the file alone: delete the file to
+regenerate it. `disableDefaultFunctionCaching` has no equivalent, and
+generation drops it with a message.
 
 ## Manage Module Clients
 
 The built-in Dang runtime has no generated client files. This SDK stores the
-complete client set as module dependencies: in `dang.toml` for a native module,
-or in `dagger-module.toml` for a legacy one. Module code calls a client's
-constructor, such as `prefs()`, in either case.
+complete client set as module dependencies in the module's `dang.toml`. A
+client goes to the `dang.toml` nearest to where the command runs: from a
+module's `internal/dagger/entrypoint` directory, it goes to the entrypoint's
+`dang.toml`, and only the entrypoint sees it. Code calls a client's
+constructor, such as `prefs()`.
 
 Add, list, update, or remove a module client with the standard commands:
 

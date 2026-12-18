@@ -18,18 +18,24 @@ type ScopeSourcesTest {
       .withNewFile("native/dagger-module.toml", manifest("native"))
       .withNewFile("native/dang.toml", "[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n")
       .withNewFile("native/main.dang", "type Native {}\n")
+      # A module with its code in a subdirectory, after a first generation.
+      .withNewFile("sub/dagger-module.toml", "name = \"sub\"\n\n[entrypoint]\nkind = \"dang\"\nsource = \"src/internal/dagger/entrypoint\"\n")
+      .withNewFile("sub/src/dang.toml", "[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n")
+      .withNewFile("sub/src/internal/dagger/entrypoint/entrypoint.dang", "# edited\n")
+      .withNewFile("sub/src/main.dang", "type Sub {}\n")
       # A module that is yet to be started, over a file in its way.
       .withNewFile("fresh/main.dang", "type Old {}\n")
       .withNewFile("fresh/notes.txt", "unrelated")
       .withNewFile("client/dagger-module.toml", manifest("client"))
       .withNewFile("empty/notes.txt", "unrelated")
     let full = files.asWorkspace
-    let answer = dangSdk.scopeSources(full, moduleScopes: ["module", "native", "fresh"], clientScopes: ["client", "empty"])
+    let answer = dangSdk.scopeSources(full, moduleScopes: ["module", "native", "sub", "fresh"], clientScopes: ["client", "empty"])
     assert("scopeSources could not say what generation reads") { answer != null }
     let listed = answer ?? directory
     assert("the whole of a workspace was listed") {
       !listed.exists("README.md") and
       !listed.exists("module/main.dang") and
+      !listed.exists("sub/src/main.dang") and
       !listed.exists("fresh/notes.txt")
     }
     # The engine adds the sources of the client modules.
@@ -38,6 +44,7 @@ type ScopeSourcesTest {
     let differing = [
       {{ scope: "module", isModule: true, clients: ["lib"] }},
       {{ scope: "native", isModule: true, clients: ["lib"] }},
+      {{ scope: "sub", isModule: true, clients: ["lib"] }},
       {{ scope: "fresh", isModule: true, clients: ["lib"] }},
       {{ scope: "client", isModule: false, clients: ["lib"] }},
       {{ scope: "empty", isModule: false, clients: [] :: [String!]! }},

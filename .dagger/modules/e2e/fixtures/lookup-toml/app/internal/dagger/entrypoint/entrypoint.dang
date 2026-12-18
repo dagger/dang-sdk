@@ -1,0 +1,26 @@
+# Written by dagger generate when missing, and never rewritten: edit sources
+# to change the files the module loads.
+type Entrypoint implements ModuleEntrypoint {
+  pub sources(workspace: Workspace!): Directory! {
+    directory
+      .withDirectory(workspace.cwd, workspace.directory(".", gitignore: true))
+      .withDirectory(workspace.cwd, workspace.directory(".", include: ["**/dang.toml"], gitignore: false))
+  }
+
+  pub types: [TypeDef!]! {
+    moduleReflect.typeDefIndexes.map { i => moduleReflect.typeDef(index: i) }
+  }
+
+  pub description: String! {
+    moduleReflect.description
+  }
+
+  pub call(receiverType: String!, receiverValue: JSON, fnName: String!, fnArgs: JSON!, callDigest: String): JSON! {
+    (moduleReflect.call(
+      receiverType: receiverType,
+      receiverValue: (receiverValue :: Dagger.JSON),
+      fnName: fnName,
+      fnArgs: (fnArgs :: Dagger.JSON!),
+    ) :: JSON!)
+  }
+}

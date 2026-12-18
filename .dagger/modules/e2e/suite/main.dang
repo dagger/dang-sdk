@@ -4,8 +4,12 @@ End-to-end checks for the Dang SDK helper module.
 type E2e {
   let fixtureRoot: String! = ".dagger/modules/e2e/fixtures"
   let outputRoot: String! = ".dagger/modules/e2e/out"
-  # Generation keeps the legacy runtime for this version on any engine.
   let legacyDangConfig: String! = "[imports.Dagger]\ndagger = \"v1.0.0-beta.32\"\n"
+  let entrypointDir: String! = "internal/dagger/entrypoint"
+  let genericManifest: String! = "name = \"app\"\n\n[entrypoint]\nkind = \"dang\"\nsource = \"internal/dagger/entrypoint\"\n"
+  let entrypointDangToml: String! = "dang = \"2.5\"\n\n[imports]\n\n[imports.Dagger]\ndagger = \"v1.0.0-beta.34\"\n"
+  let defaultSources: String! = "      .withDirectory(workspace.cwd, workspace.directory(\".\", gitignore: true))\n" +
+    "      .withDirectory(workspace.cwd, workspace.directory(\".\", include: [\"**/dang.toml\"], gitignore: false))\n  }\n"
 
   let lookupModulePath: String! = fixtureRoot + "/lookup/app"
   let lookupNestedPath: String! = lookupModulePath + "/nested"
@@ -172,14 +176,14 @@ type E2e {
   }
 
   """
-  generateScope should create a valid current module manifest plus starter
-  source. It must remove a stale legacy manifest and keep other existing files.
+  generateScope should create a manifest that names the generic entrypoint,
+  the entrypoint directory, and starter source. It must remove a stale legacy
+  manifest and keep other existing files.
   """
   generateScopeInitCheck(ws: Workspace!): Void @check {
     let scoped = ws
       .withDirectory("/" + outputRoot + "/init-module", directory)
       .withWorkdir(outputRoot + "/init-module")
-      .withNewFile("dang.toml", legacyDangConfig)
       .withNewFile("dagger.json", "{\"name\":\"stale\"}\n")
       .withNewFile("keep.txt", "keep\n")
     let generated = dangSdk.generateScope(
@@ -188,12 +192,16 @@ type E2e {
       name: "init-module",
       clients: [],
     )
-    let manifest = generated.file("dagger-module.toml").contents
 
-    assertContains(manifest, "name = \"init-module\"", "generateScope wrote the wrong module name")
-    assertContains(manifest, "source = \"dang\"", "generateScope wrote the wrong runtime")
-    assert("generateScope did not remove dagger.json for a thin module") {
+    assert("generateScope wrote the wrong manifest:\n" + generated.file("dagger-module.toml").contents) {
+      generated.file("dagger-module.toml").contents == genericManifest.split("\"app\"").join("\"init-module\"")
+    }
+    assert("generateScope did not remove dagger.json") {
       !exists(generated, "dagger.json")
+    }
+    assertGenericEntrypoint(generated, ".")
+    assert("module dang.toml is wrong:\n" + generated.file("dang.toml").contents) {
+      generated.file("dang.toml").contents == entrypointDangToml
     }
     let source = generated.file("main.dang").contents
     assertContains(source, "type InitModule {", "minimal template did not render the module type")
@@ -206,8 +214,27 @@ type E2e {
     assert("generateScope removed an existing file") {
       generated.file("keep.txt").contents == "keep\n"
     }
+    let repeated = dangSdk.generateScope(generated, isModule: true, name: "init-module", clients: [])
+    assert("repeated generation changed the workspace") { repeated.changes(generated).isEmpty }
 
     null
+  }
+
+  """
+  Assert that the generic entrypoint directory under a module's code directory
+  holds the generic entrypoint, with the default sources, and its dang.toml.
+  """
+  let assertGenericEntrypoint(ws: Workspace!, code: String!): Void {
+    let dir = if (code == ".") { entrypointDir } else { code + "/" + entrypointDir }
+    let entrypoint = ws.file(dir + "/entrypoint.dang").contents
+    assertContains(entrypoint, "type Entrypoint implements ModuleEntrypoint {", "entrypoint.dang does not implement the contract")
+    assertContains(entrypoint, "moduleReflect.typeDefIndexes.map", "entrypoint.dang does not forward types")
+    assertContains(entrypoint, "moduleReflect.description", "entrypoint.dang does not forward the description")
+    assertContains(entrypoint, "callDigest: String", "entrypoint.dang does not declare callDigest")
+    assertContains(entrypoint, defaultSources, "entrypoint.dang does not read the module")
+    assert("entrypoint dang.toml is wrong:\n" + ws.file(dir + "/dang.toml").contents) {
+      ws.file(dir + "/dang.toml").contents == entrypointDangToml
+    }
   }
 
   """
@@ -258,10 +285,12 @@ type E2e {
       name: "clients",
       clients: [target],
     )
-    let withClient = generated.file("dagger-module.toml").contents
 
-    assertContains(withClient, "lookup-toml-app", "generateScope did not add the requested client")
-    assert("generateScope wrote dagger.json for a thin module") {
+    assertContains(generated.file("dang.toml").contents, "[imports.Dagger.modules.lookup-toml-app]",
+      "generateScope did not add the requested client")
+    assertNotContains(generated.file("internal/dagger/entrypoint/dang.toml").contents, "lookup-toml-app",
+      "generateScope added a client to the entrypoint dang.toml")
+    assert("generateScope wrote dagger.json") {
       !exists(generated, "dagger.json")
     }
 
@@ -272,7 +301,7 @@ type E2e {
       clients: [],
     )
     assertNotContains(
-      removed.file("dagger-module.toml").contents,
+      removed.file("dang.toml").contents,
       "lookup-toml-app",
       "generateScope did not remove an obsolete client",
     )
@@ -280,22 +309,20 @@ type E2e {
     null
   }
 
-  """Git pins follow lock; JSON output follows fat."""
+  """Git pins follow lock. fat writes no dagger.json."""
   generateScopePinsCheck(ws: Workspace!): Void @check {
     let commit = "64645f1967d3dba6fce951dd61ae4acd8d9b0861"
     let target = moduleSource("github.com/dagger/sdk-helpers@main", refPin: commit)
     let input = ws.withNewFile(outputRoot + "/pins/keep.txt", "keep").withWorkdir(outputRoot + "/pins")
       .withNewFile("dang.toml", legacyDangConfig)
     let unlocked = dangSdk(fat: true).generateScope(input, isModule: true, name: "pins", clients: [target])
-    assertNotContains(unlocked.file("dagger-module.toml").contents, "pin =", "default TOML contains a pin")
-    assertNotContains(unlocked.file("dagger.json").contents, "\"pin\":", "default JSON contains a pin")
-    assertContains(unlocked.file("dagger-module.toml").contents, target.asString, "Git source changed")
-    let locked = dangSdk(fat: true, lock: true).generateScope(unlocked, isModule: true, name: "pins", clients: [target])
-    assertContains(locked.file("dagger-module.toml").contents, "pin = \"" + commit + "\"", "TOML lost the selected commit")
-    assertContains(locked.file("dagger.json").contents, "\"pin\": \"" + commit + "\"", "JSON lost the selected commit")
+    assertNotContains(unlocked.file("dang.toml").contents, "pin =", "default dang.toml contains a pin")
+    assertContains(unlocked.file("dang.toml").contents, target.asString, "Git source changed")
+    assert("fat wrote dagger.json") { !exists(unlocked, "dagger.json") }
+    let locked = dangSdk(lock: true).generateScope(unlocked, isModule: true, name: "pins", clients: [target])
+    assertContains(locked.file("dang.toml").contents, "pin = \"" + commit + "\"", "dang.toml lost the selected commit")
     let thin = dangSdk.generateScope(locked, isModule: true, name: "pins", clients: [target])
-    assertNotContains(thin.file("dagger-module.toml").contents, "pin =", "disabling lock retained a pin")
-    assert("disabling fat retained JSON") { !exists(thin, "dagger.json") }
+    assertContains(thin.file("dang.toml").contents, "pin = \"" + commit + "\"", "disabling lock dropped a loaded pin")
     assert("generation changed cwd") { thin.cwd == input.cwd }
     assert("generation changed another file") { thin.file("keep.txt").contents == "keep" }
     let repeated = dangSdk.generateScope(thin, isModule: true, name: "pins", clients: [target])
@@ -303,77 +330,170 @@ type E2e {
     null
   }
 
-  """Local dependencies use original names and paths relative to the manifest."""
+  """Local dependencies use original names and paths relative to dang.toml."""
   generateScopeLocalPathCheck(ws: Workspace!): Void @check {
     let scope = outputRoot + "/local/nested/app"
     let input = ws.withNewFile(scope + "/keep.txt", "keep").withWorkdir(scope).withNewFile("dang.toml", legacyDangConfig)
     let target = ws.moduleSource("/" + tomlModulePath).withName("alias")
-    let generated = dangSdk(fat: true, lock: true).generateScope(input, isModule: true, name: "local", clients: [target])
-    let expected = "../../../../fixtures/lookup-toml/app"
-    assertContains(generated.file("dagger-module.toml").contents, "source = " + JSON.encode(expected), "local TOML path is wrong")
-    assertContains(generated.file("dagger.json").contents, "\"source\": " + JSON.encode(expected), "local JSON path is wrong")
-    assertContains(generated.file("dagger-module.toml").contents, "name = \"lookup-toml-app\"", "original name was lost")
-    assertNotContains(generated.file("dagger-module.toml").contents, "pin =", "local dependency has a pin")
+    let generated = dangSdk(lock: true).generateScope(input, isModule: true, name: "local", clients: [target])
+    let config = generated.file("dang.toml").contents
+    assertContains(config, "[imports.Dagger.modules.lookup-toml-app]\nsource = " + JSON.encode("../../../../fixtures/lookup-toml/app") + "\n",
+      "local path or original name is wrong:\n" + config)
+    assertNotContains(config, "pin =", "local dependency has a pin")
     null
   }
 
   """
-  A module that requires Dagger v1.0.0-beta.33 or later gets a native manifest,
-  with its version and clients in dang.toml, under their configured names. A
-  module that requires an older version, or sets a field that a native manifest
-  lacks, keeps the legacy runtime.
+  A native or legacy module migrates to the generic entrypoint, whatever
+  Dagger version it requires: both dang.toml files require the SDK's target
+  version, and the clients stay in the module dang.toml under their
+  configured names. A second generation changes nothing.
   """
-  generateScopeNativeCheck: Void @check {
+  generateScopeMigrationCheck: Void @check {
     let files = directory
       .withNewFile("lib/dagger-module.toml", legacyManifest("lib", "v1.0.0-beta.11", ""))
       .withNewFile("lib/main.dang", "type Lib {}\n")
     let lib = files.asWorkspace.moduleSource("/lib")
     let app = files
-      .withNewFile("app/dagger-module.toml", legacyManifest("app", "v1.0.0-beta.33", "include = [\"src/**\"]\n") +
-        "\n[[dependencies]]\nname = \"mylib\"\nsource = \"../lib\"\n")
-      .withNewFile("app/dagger.json", "{\"name\": \"app\", \"engineVersion\": \"v1.0.0-beta.33\", \"sdk\": {\"source\": \"dang\"}}\n")
+      .withNewFile("app/dagger-module.toml", "name = \"app\"\n\n[entrypoint]\nkind = \"native\"\n")
+      .withNewFile("app/dang.toml", "dang = \"2.1\"\n\n[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n\n" +
+        "[imports.Dagger.modules.mylib]\nsource = \"../lib\"\n")
+      .withNewFile("app/main.dang", "type App {}\n")
       .asWorkspace
       .withWorkdir("app")
 
-    let native = dangSdk(fat: true).generateScope(app, isModule: true, name: "app", clients: [lib])
-    assert("native manifest is wrong:\n" + native.file("dagger-module.toml").contents) {
-      native.file("dagger-module.toml").contents ==
-        "name = \"app\"\n\n[entrypoint]\nkind = \"native\"\n"
+    let migrated = dangSdk.generateScope(app, isModule: true, name: "app", clients: [lib])
+    assert("migrated manifest is wrong:\n" + migrated.file("dagger-module.toml").contents) {
+      migrated.file("dagger-module.toml").contents == genericManifest
     }
-    assert("native generation kept dagger.json") { !exists(native, "dagger.json") }
-    assert("dang.toml is wrong:\n" + native.file("dang.toml").contents) {
-      native.file("dang.toml").contents ==
-        "dang = \"2.5\"\n\n[imports]\n\n[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n\n" +
-          "[imports.Dagger.modules]\n\n[imports.Dagger.modules.mylib]\nsource = \"../lib\"\n"
+    assert("module dang.toml is wrong:\n" + migrated.file("dang.toml").contents) {
+      migrated.file("dang.toml").contents == entrypointDangToml +
+        "\n[imports.Dagger.modules]\n\n[imports.Dagger.modules.mylib]\nsource = \"../lib\"\n"
     }
-    let repeated = dangSdk.generateScope(native, isModule: true, name: "app", clients: [lib])
-    assert("repeated native generation changed the workspace") { repeated.changes(native).isEmpty }
-    let removed = dangSdk.generateScope(native, isModule: true, name: "app", clients: [])
-    assertNotContains(removed.file("dang.toml").contents, "lib", "native generation did not remove an obsolete client")
-    let lowered = native.withNewFile("dang.toml", "[imports.Dagger]\ndagger = \"v1.0.0-beta.32\"\n")
-    let refused = dangSdk.generateScope(lowered, isModule: true, name: "app", clients: [lib])
-      .file("dagger-module.toml").contents rescue { err: Error => err.message }
-    assertContains(refused, "requires Dagger v1.0.0-beta.33 or later", "a native module was lowered below v1.0.0-beta.33")
+    assertGenericEntrypoint(migrated, ".")
+    assertContains(migrated.file(entrypointDir + "/entrypoint.dang").contents, defaultSources, "entrypoint.dang reads more than the module")
+    assert("migration changed the module code") { migrated.file("main.dang").contents == "type App {}\n" }
+    let repeated = dangSdk.generateScope(migrated, isModule: true, name: "app", clients: [lib])
+    assert("repeated generation changed the workspace") { repeated.changes(migrated).isEmpty }
+    let removed = dangSdk.generateScope(migrated, isModule: true, name: "app", clients: [])
+    assertNotContains(removed.file("dang.toml").contents, "lib", "generation did not remove an obsolete client")
 
-    let declared = app
-      .withNewFile("dagger-module.toml", legacyManifest("app", "v1.0.0-beta.11", ""))
-      .withNewFile("dang.toml", "dang = \"2.1\"\n\n[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n")
-    let fromDangToml = dangSdk.generateScope(declared, isModule: true, name: "app", clients: [])
-    assertContains(fromDangToml.file("dagger-module.toml").contents, "kind = \"native\"",
-      "the dang.toml Dagger version did not select a native manifest")
-    assertContains(fromDangToml.file("dang.toml").contents, "dang = \"2.1\"", "native generation changed the declared Dang version")
-
+    let legacyDependency = "\n[[dependencies]]\nname = \"mylib\"\nsource = \"../lib\"\n"
     [
-      legacyManifest("app", "v1.0.0-beta.32", ""),
-      legacyManifest("app", "v1.0.0-beta.33", "source = \"src\"\n"),
-      legacyManifest("app", "v1.0.0-beta.33", "disableDefaultFunctionCaching = true\n"),
-      legacyManifest("app", "v1.0.0-beta.33", "include = [\"src/**\", \"../shared/**\"]\n"),
+      legacyManifest("app", "v1.0.0-beta.32", "") + legacyDependency,
+      legacyManifest("app", "v1.0.0-beta.33", "disableDefaultFunctionCaching = true\n") + legacyDependency,
     ].each { manifest =>
-      let legacy = dangSdk.generateScope(app.withNewFile("dagger-module.toml", manifest), isModule: true, name: "app", clients: [lib])
-      assertContains(legacy.file("dagger-module.toml").contents, "[runtime]", "a native manifest replaced:\n" + manifest)
-      assert("legacy generation wrote dang.toml") { !exists(legacy, "dang.toml") }
+      let legacy = dangSdk.generateScope(
+        app.withNewFile("dagger-module.toml", manifest).withNewFile("dagger.json", "{\"name\": \"app\", \"sdk\": {\"source\": \"dang\"}}\n").withoutFile("dang.toml"),
+        isModule: true, name: "app", clients: [lib],
+      )
+      assert("a legacy module did not migrate:\n" + manifest) {
+        legacy.file("dagger-module.toml").contents == genericManifest
+      }
+      assert("legacy migration kept dagger.json") { !exists(legacy, "dagger.json") }
+      assertGenericEntrypoint(legacy, ".")
+      assertContains(legacy.file("dang.toml").contents, "[imports.Dagger.modules.mylib]", "legacy migration lost a client")
     }
 
+    let custom = app.withNewFile("dagger-module.toml", "name = \"app\"\n\n[entrypoint]\nkind = \"dang\"\nsource = \"runner\"\n")
+    let refused = dangSdk.generateScope(custom, isModule: true, name: "app", clients: [])
+      .file("dagger-module.toml").contents rescue { err: Error => err.message }
+    assertContains(refused, "an entrypoint that dang-sdk does not generate", "generation replaced an entrypoint it did not write")
+
+    null
+  }
+
+  """
+  A client added from the generic entrypoint directory goes to the
+  entrypoint's dang.toml, the nearest one, and generating the module keeps it.
+  """
+  entrypointClientCheck(ws: Workspace!): Void @check {
+    let entrypointScope = tomlModulePath + "/" + entrypointDir
+    assert("findClientRoot did not pick the entrypoint directory") {
+      dangSdk.findClientRoot(ws.withWorkdir(entrypointScope)) == entrypointScope
+    }
+
+    let files = directory
+      .withNewFile("lib/dagger-module.toml", legacyManifest("lib", "v1.0.0-beta.11", ""))
+      .withNewFile("lib/main.dang", "type Lib {}\n")
+    let lib = files.asWorkspace.moduleSource("/lib")
+    let app = dangSdk.generateScope(files.asWorkspace.withWorkdir("app"), isModule: true, name: "app", clients: [])
+    let withClient = dangSdk.generateScope(app.withWorkdir("app/" + entrypointDir), isModule: false, name: "", clients: [lib])
+    assertContains(withClient.file("dang.toml").contents, "[imports.Dagger.modules.lib]\nsource = \"../../../../lib\"\n",
+      "the client did not go to the entrypoint dang.toml:\n" + withClient.file("dang.toml").contents)
+    let regenerated = dangSdk.generateScope(withClient.withWorkdir("app"), isModule: true, name: "app", clients: [])
+    assertContains(regenerated.file(entrypointDir + "/dang.toml").contents, "[imports.Dagger.modules.lib]",
+      "generating the module dropped the entrypoint client")
+    assertNotContains(regenerated.file("dang.toml").contents, "lib", "the entrypoint client went to the module dang.toml")
+    null
+  }
+
+  """
+  A legacy module with a source subdirectory keeps its code there. The
+  entrypoint directory goes in that subdirectory, and so does the module
+  dang.toml, unless one is nearer to it, as the engine finds it.
+  """
+  generateScopeSubdirCheck: Void @check {
+    let app = directory
+      .withNewFile("app/dagger-module.toml", legacyManifest("app", "v1.0.0-beta.11", "source = \"src\"\n"))
+      .withNewFile("app/src/main.dang", "type App {}\n")
+      .asWorkspace
+      .withWorkdir("app")
+
+    let migrated = dangSdk.generateScope(app, isModule: true, name: "app", clients: [])
+    assert("subdirectory manifest is wrong:\n" + migrated.file("dagger-module.toml").contents) {
+      migrated.file("dagger-module.toml").contents == genericManifest.split("\"internal/").join("\"src/internal/")
+    }
+    assertGenericEntrypoint(migrated, "src")
+    assert("module dang.toml is not in the code directory") {
+      migrated.file("src/dang.toml").contents == entrypointDangToml and !exists(migrated, "dang.toml")
+    }
+    assert("migration moved the module code") {
+      migrated.file("src/main.dang").contents == "type App {}\n" and !exists(migrated, "main.dang")
+    }
+    let repeated = dangSdk.generateScope(migrated, isModule: true, name: "app", clients: [])
+    assert("repeated generation changed the workspace") { repeated.changes(migrated).isEmpty }
+
+    let rootConfig = app.withNewFile("dang.toml", legacyDangConfig)
+    let nearest = dangSdk.generateScope(rootConfig, isModule: true, name: "app", clients: [])
+    assert("generation did not write the nearest dang.toml") {
+      nearest.file("dang.toml").contents == entrypointDangToml and !exists(nearest, "src/dang.toml")
+    }
+    null
+  }
+
+  """
+  Include patterns that reach outside the module become reads in the sources of
+  entrypoint.dang, which generation writes once and then leaves to the user.
+  """
+  generateScopeIncludeCheck: Void @check {
+    let app = directory
+      .withNewFile("mods/app/dagger-module.toml", legacyManifest("app", "v1.0.0-beta.33",
+        "include = [\"src/**\", \"../shared/**\", \"../../top/*.txt\", \"!../shared/skip\", \"../other/**\"]\n"))
+      .withNewFile("mods/app/main.dang", "type App {}\n")
+      .asWorkspace
+      .withWorkdir("mods/app")
+
+    let migrated = dangSdk.generateScope(app, isModule: true, name: "app", clients: [])
+    let sources = migrated.file(entrypointDir + "/entrypoint.dang").contents
+    assertContains(sources,
+      "      .withDirectory(workspace.cwd, workspace.directory(\".\", gitignore: true))\n" +
+        "      .withDirectory(workspace.cwd, workspace.directory(\".\", include: [\"**/dang.toml\"], gitignore: false))\n" +
+        "      .withDirectory(workspace.cwd + \"/..\", workspace.directory(\"..\", include: [\"shared/**\",\"other/**\"], gitignore: true))\n" +
+        "      .withDirectory(workspace.cwd + \"/../..\", workspace.directory(\"../..\", include: [\"top/*.txt\"], gitignore: true))\n  }\n",
+      "entrypoint.dang does not read the outside includes:\n" + sources)
+    assertNotContains(migrated.file("dagger-module.toml").contents, "include", "the manifest kept include")
+
+    let edited = migrated.withNewFile(entrypointDir + "/entrypoint.dang", sources.split("shared/**").join("mine/**"))
+    assert("generation rewrote an edited entrypoint.dang") {
+      dangSdk.generateScope(edited, isModule: true, name: "app", clients: [])
+        .file(entrypointDir + "/entrypoint.dang").contents == sources.split("shared/**").join("mine/**")
+    }
+    let foreign = migrated.withNewFile(entrypointDir + "/entrypoint.dang", "# mine\n")
+    assert("generation rewrote an entrypoint.dang that does not forward to moduleReflect") {
+      dangSdk.generateScope(foreign, isModule: true, name: "app", clients: [])
+        .file(entrypointDir + "/entrypoint.dang").contents == "# mine\n"
+    }
     null
   }
 
