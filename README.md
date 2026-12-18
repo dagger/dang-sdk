@@ -49,7 +49,8 @@ dagger module init dang --name my-module --fat
 ```
 
 Later generation creates or removes `dagger.json` when the effective `fat`
-setting changes.
+setting changes. A native module never has `dagger.json`, with or without
+`--fat`.
 
 See [Collections](docs/collections.md) to write a module with dynamic keys,
 item lookup, batch functions, and key changes.
@@ -65,10 +66,40 @@ dagger generate
 The SDK creates files only when a module has no `dagger-module.toml`. It keeps
 existing module source during later generation.
 
-Generation writes the legacy runtime: `engineVersion` and `[runtime] source =
-"dang"`. dang-sdk v1.1.0 wrote a native manifest, with `[entrypoint] kind =
-"native"` and the Dagger version and dependencies in `dang.toml`. Generation
-turns such a module back into a legacy one:
+A module that requires Dagger v1.0.0-beta.34 or later gets a native manifest.
+The required version is the `dagger` version of the module's `dang.toml`, or
+else its `engineVersion`. A new module requires the running engine's version.
+A native manifest has only `name`. The module's `dang.toml` declares its Dagger
+version and its dependencies, which keep their configured names, and
+generation removes `dagger.json`:
+
+```toml
+# dagger-module.toml
+name = "ci"
+```
+
+```toml
+# dang.toml
+dang = "2.5"
+
+[imports.Dagger]
+dagger = "v1.0.0-beta.34"
+
+[imports.Dagger.modules.prefs]
+source = "../prefs"
+```
+
+A module whose manifest sets `source` or `disableDefaultFunctionCaching`, or
+whose `include` reaches outside the module directory (such as `../shared/**`),
+keeps the legacy runtime, because a native manifest supports none of them.
+Generation prints the field that blocks the change. A native manifest has no
+`include`: the engine loads only the module directory.
+
+Other modules get the legacy runtime: `engineVersion` and `[runtime] source =
+"dang"`. dang-sdk v1.1.0 wrote a native manifest with `[entrypoint] kind =
+"native"`. Generation turns it into a manifest with only `name` when the module
+requires Dagger v1.0.0-beta.34 or later. Generation turns any native module that
+requires an earlier version back into a legacy one:
 
 - `dagger-module.toml` loses `[entrypoint]` and gets `engineVersion` from the
   `dagger` version of `dang.toml`, `[runtime] source = "dang"`, and the
@@ -76,12 +107,12 @@ turns such a module back into a legacy one:
 - `dang.toml` loses its `modules` tables. It keeps its `dagger` version and its
   `dang` version, which becomes "2.5" when it declares none.
 
-Until then, the direct helpers read and write the `dang.toml` of such a module.
-
 ## Manage Module Clients
 
 The built-in Dang runtime has no generated client files. This SDK stores the
-complete client set as module dependencies in `dagger-module.toml`.
+complete client set as module dependencies: in `dang.toml` for a native module,
+or in `dagger-module.toml` for a legacy one. Module code calls a client's
+constructor, such as `prefs()`, in either case.
 
 Add, list, update, or remove a module client with the standard commands:
 
@@ -94,8 +125,9 @@ dagger module client rm <module>
 
 ## Direct Module Helpers
 
-The module keeps direct helpers for legacy `dagger.json` modules. Calls that
-return a `Changeset` show the diff and ask for confirmation.
+The module keeps direct helpers for legacy `dagger.json` modules. For a native
+module, the helpers read and write `dang.toml` instead. Calls that return a
+`Changeset` show the diff and ask for confirmation.
 
 List dependencies:
 
@@ -110,7 +142,8 @@ dagger call dang-sdk mod --path my-module \
     deps add --source github.com/some/module
 ```
 
-Add with a custom local name:
+Add with a custom local name. A native module needs a name for each
+dependency:
 
 ```sh
 dagger call dang-sdk mod --path my-module \
@@ -145,6 +178,10 @@ dagger call dang-sdk mod --path my-module engine require-current
 # Pin to the latest release the engine knows about
 dagger call dang-sdk mod --path my-module engine require-latest
 ```
+
+For a native module, `require`, `require-current`, and `require-latest` write
+the `dagger` version of `dang.toml`. They refuse a version before
+v1.0.0-beta.34, which cannot load a native module.
 
 See [`dang-sdk.dang`](./dang-sdk.dang) for the full type surface.
 

@@ -10,7 +10,8 @@ type DangSdk {
 
   """
   Generate a fat module that includes dagger.json for older engines.
-  By default, generated modules require Dagger v1.0.0-beta.3 or later.
+  By default, generated modules require Dagger v1.0.0-beta.3 or later. A native
+  module has no dagger.json.
   """
   fat: Boolean! = false
 
@@ -110,16 +111,43 @@ type DangSdk {
   """
   Replace the module dependency set with the complete client set.
 
-  A module with a native manifest goes back to the legacy runtime. Other fields
-  of an existing manifest are kept.
+  A module whose Dagger version is at least nativeVersion gets a native
+  manifest, with its version and dependencies in dang.toml. Other modules get
+  the legacy runtime, and a native manifest goes back to it. Other fields of an
+  existing manifest are kept.
   """
   let generateScopeClients(ws: Workspace!, name: String!, clients: [ModuleSource!]!): Workspace! {
-    let input = if (isNative(ws)) { legacyWorkspace(ws) } else { ws }
-    sdkHelpers.loadModuleManifest(input)
-      .withName(name)
-      .withLegacyDangRuntime
-      .withLegacyRuntimeDependencies(modules: clients)
-      .generate(input, lock: lock, legacyJson: fat)
+    let manifest = sdkHelpers.loadModuleManifest(ws).withName(name)
+    let legacyFields = tomlJSON(manifest.withLegacyDangRuntime.generate(ws).file("dagger-module.toml").contents)
+    let config = sdkHelpers.loadDangConfig(ws)
+    let version = config.daggerImports.{{version}}.map { i => i.version ?? "" }.filter { v => v != "" }[0] ??
+      legacyFields.field(["engineVersion"]).asString
+    # The engine ignores include in a native manifest, which sees only the module directory.
+    let includesOutside = if (legacyFields.fields.contains("include")) {
+      legacyFields.field(["include"]).asArray.{{asString}}.map { p => p.asString }
+        .filter { p => !p.hasPrefix("!") and p.containsMatch(`(^|/)\.\.(/|$)`) }.length > 0
+    } else {
+      false
+    }
+    let blocker = ["source", "disableDefaultFunctionCaching"].find { field => legacyFields.fields.contains(field) } ??
+      (if (includesOutside) { "include" } else { null })
+    if (supportsNative(version) and blocker == null) {
+      let importName = daggerImportName(ws)
+      let native = config.withDaggerImport(importName, version)
+        .withDaggerModules(ws, importName, clients, manifest: manifest, lock: lock)
+        .withVersion(nativeDangVersion(ws))
+      manifest.withoutLegacyFields.withNativeEntrypoint.generate(changedConfig(ws, native.generate(ws)), legacyJson: false)
+    } else {
+      if (blocker != null) {
+        print("dang-sdk: " + name + " keeps the legacy runtime: a native manifest has no " + (blocker ?? ""))
+      }
+      let input = if (isNative(ws)) { legacyWorkspace(ws) } else { ws }
+      sdkHelpers.loadModuleManifest(input)
+        .withName(name)
+        .withLegacyDangRuntime
+        .withLegacyRuntimeDependencies(modules: clients)
+        .generate(input, lock: lock, legacyJson: fat)
+    }
   }
 
   """
@@ -127,8 +155,10 @@ type DangSdk {
   without its entrypoint, with the Dagger version and the modules that its
   dang.toml declares. The modules leave dang.toml.
 
-  dang-sdk v1.1.0 wrote native manifests, and dagger/dagger#15627 removes their
-  entrypoint kind. Moving the modules keeps their configured names.
+  dang-sdk v1.1.0 wrote native manifests with an entrypoint kind that
+  dagger/dagger#15627 removes, and an engine before nativeVersion reads a
+  manifest with only a name as a legacy one. Moving the modules keeps their
+  configured names.
   """
   let legacyWorkspace(ws: Workspace!): Workspace! {
     let version = sdkHelpers.loadDangConfig(ws).daggerImports.{{version}}
@@ -163,19 +193,20 @@ type DangSdk {
   }
 
   """
-  The first Dagger version whose engine loads a native Dang module.
+  The first Dagger version whose engine loads a native Dang module, whose
+  manifest has only a name.
   """
-  let nativeVersion: String! = "v1.0.0-beta.33"
+  let nativeVersion: String! = "v1.0.0-beta.34"
 
   """
   Return true when a Dagger version is nativeVersion or later, by semantic
-  version precedence: unlike the engine's base-version gates, v1.0.0-beta.32 is
-  older than v1.0.0-beta.33.
+  version precedence: unlike the engine's base-version gates, v1.0.0-beta.33 is
+  older than v1.0.0-beta.34.
   """
   let supportsNative(version: String!): Boolean! {
     version.containsMatch(Regexp(
       "^v?(([2-9]|[1-9][0-9]+)\\.[0-9]+\\.[0-9]+|1\\.([1-9][0-9]*\\.[0-9]+|0\\.[1-9][0-9]*|0\\.0($|\\+|-(" +
-        "beta\\.(3[3-9]|[4-9][0-9]|[1-9][0-9]{2,}|[0-9]*[A-Za-z-])|beta[0-9A-Za-z-]|bet[b-z]|be[u-z]|b[f-z]|[c-z]))))",
+        "beta\\.(3[4-9]|[4-9][0-9]|[1-9][0-9]{2,}|[0-9]*[A-Za-z-])|beta[0-9A-Za-z-]|bet[b-z]|be[u-z]|b[f-z]|[c-z]))))",
     ))
   }
 
@@ -190,13 +221,16 @@ type DangSdk {
   }
 
   """
-  Return true when the dagger-module.toml at ws.cwd has a native entrypoint.
+  Return true when the dagger-module.toml at ws.cwd is native: it has only a
+  name, or the `[entrypoint] kind = "native"` of dang-sdk v1.1.0.
   """
   let isNative(ws: Workspace!): Boolean! {
     let manifest = tomlJSON(if (exists(ws, "dagger-module.toml")) { ws.file("dagger-module.toml").contents } else { "" })
-    manifest.fields.contains("entrypoint") and
-      manifest.field(["entrypoint"]).fields.contains("kind") and
-      manifest.field(["entrypoint", "kind"]).asString == "native"
+    manifest.fields == ["name"] or (
+      manifest.fields.contains("entrypoint") and
+        manifest.field(["entrypoint"]).fields.contains("kind") and
+        manifest.field(["entrypoint", "kind"]).asString == "native"
+    )
   }
 
   """
