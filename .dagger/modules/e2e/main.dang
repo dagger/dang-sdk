@@ -6,6 +6,8 @@ type E2e {
 
   scopeSources: ScopeSourcesTest! { ScopeSourcesTest() }
 
+  entrypointContract: EntrypointContractTest! { EntrypointContractTest() }
+
   """
   Git ref used to build the target engine: the head of dagger/dagger#15619,
   which serves moduleReflect, until a release contains it.

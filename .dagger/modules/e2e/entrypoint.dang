@@ -1,0 +1,71 @@
+type EntrypointContractTest {
+  """
+  The dagger/go-sdk commit whose entrypoint-contract helper type-checks an
+  entrypoint against the engine's ModuleEntrypoint interface.
+  """
+  goSdkCommit: String! = "70b65fbc4c8f6aa59aa6aa696d817f01469d0001"
+
+  """
+  The generic entrypoint that generation writes satisfies ModuleEntrypoint, at
+  the Dang version of its dang.toml.
+  """
+  run: Void @check {
+    let module = directory
+      .withNewFile("app/dagger-module.toml", "name = \"app\"\nengineVersion = \"v1.0.0-beta.34\"\n\n[runtime]\nsource = \"dang\"\n")
+      .withNewFile("app/main.dang", "type App {}\n")
+      .asWorkspace
+    let generated = dangSdk.generateScope(module.withWorkdir("app"), isModule: true, name: "app", clients: [])
+    let config = generated.file("internal/dagger/entrypoint/dang.toml").contents
+    let version = json.withContents(JSON.encode(TOML.decode(config)) :: Dagger.JSON!).field(["dang"]).asString
+    container
+      .from("golang:1.26-alpine")
+      .withExec(["apk", "add", "--no-cache", "jq"])
+      .withMountedCache("/go/pkg/mod", cacheVolume("go-mod"))
+      .withMountedCache("/root/.cache/go-build", cacheVolume("go-build"))
+      .withDirectory("/src", git("https://github.com/dagger/go-sdk").commit(goSdkCommit).tree.directory("helpers/entrypoint-contract"))
+      .withWorkdir("/src")
+      .withExec(["go", "build", "-o", "/usr/local/bin/entrypoint-contract", "."])
+      .withDirectory("/entrypoint", generated.directory("internal/dagger/entrypoint"))
+      .withFile("/core.json", module.moduleSource("/app").introspectionSchemaJSON)
+      # Only SDK entrypoints see moduleReflect, so no schema that a module
+      # source returns has it: this adds it as the engine serves it.
+      .withNewFile("/module-reflect.jq", moduleReflectSchema)
+      .withExec(["sh", "-c", "jq -f /module-reflect.jq /core.json > /schema.json"])
+      .withExec([
+        "entrypoint-contract",
+        "--entrypoint-dir", "/entrypoint",
+        "--introspection-json-path", "/schema.json",
+        "--dang-version", version,
+      ])
+      .sync
+    null
+  }
+
+  let moduleReflectSchema: String! {
+    ```jq
+    def named(kind; name): {kind: kind, name: name, ofType: null};
+    def nonNull(type): {kind: "NON_NULL", name: null, ofType: type};
+    def list(type): {kind: "LIST", name: null, ofType: type};
+    def arg(name; type): {name: name, description: null, type: type, defaultValue: null};
+    def field(name; args; type): {name: name, description: null, args: args, type: type, isDeprecated: false, deprecationReason: null};
+    def stringType: named("SCALAR"; "String");
+    def jsonType: named("SCALAR"; "JSON");
+    (if has("__schema") then .__schema else . end).types |=
+      map(if .name == "Query" then .fields += [field("moduleReflect"; []; nonNull(named("OBJECT"; "ModuleReflect")))] else . end) + [{
+        kind: "OBJECT", name: "ModuleReflect", description: null,
+        interfaces: [], enumValues: null, inputFields: null, possibleTypes: null,
+        fields: [
+          field("typeDefIndexes"; []; nonNull(list(nonNull(named("SCALAR"; "Int"))))),
+          field("typeDef"; [arg("index"; nonNull(named("SCALAR"; "Int")))]; nonNull(named("OBJECT"; "TypeDef"))),
+          field("description"; []; nonNull(stringType)),
+          field("call"; [
+            arg("receiverType"; nonNull(stringType)),
+            arg("receiverValue"; jsonType),
+            arg("fnName"; nonNull(stringType)),
+            arg("fnArgs"; nonNull(jsonType))
+          ]; nonNull(jsonType))
+        ]
+      }]
+    ```
+  }
+}
