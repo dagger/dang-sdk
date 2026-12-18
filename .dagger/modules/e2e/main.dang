@@ -7,9 +7,10 @@ type E2e {
   scopeSources: ScopeSourcesTest! { ScopeSourcesTest() }
 
   """
-  Git ref used to build the target engine.
+  Git ref used to build the target engine: a dagger/dagger main commit with
+  dagger/dagger#15587, until a release contains it.
   """
-  targetEngineRef: String! = "0d031c08ef3e379c6f4eb7f8f5cad4638a168863"
+  targetEngineRef: String! = "5029f77a415816d01ae0c58fa6d70403ff884145"
 
   let engineRepository: String! = "https://github.com/dagger/dagger"
   let modulePath: String! = ".tmp/e2e-module"
@@ -63,6 +64,9 @@ type E2e {
     assert("module init wrote dagger.json by default") {
       !initialized.exists("/work/" + modulePath + "/dagger.json")
     }
+    assert("module init did not write a native manifest") {
+      initialized.file("/work/" + modulePath + "/dagger-module.toml").contents.contains("[entrypoint]\nkind = \"native\"\n")
+    }
 
     let fat = initialized.withExec([
       "dagger",
@@ -78,8 +82,8 @@ type E2e {
       modulePath,
       "--fat",
     ])
-    assert("fat generation did not create dagger.json") {
-      fat.exists("/work/" + modulePath + "/dagger.json")
+    assert("fat generation created dagger.json for a native module") {
+      !fat.exists("/work/" + modulePath + "/dagger.json")
     }
 
     let thin = fat.withExec([
@@ -96,7 +100,7 @@ type E2e {
       modulePath,
       "--fat=false",
     ])
-    assert("thin generation did not remove dagger.json") {
+    assert("thin generation created dagger.json for a native module") {
       !thin.exists("/work/" + modulePath + "/dagger.json")
     }
 
@@ -107,7 +111,7 @@ type E2e {
         ".",
         "check",
       ])
-      .withExec(["dagger", "-W", ".", "-m", modulePath, "-y", "call", "my-generate"])
+      .withExec(["dagger", "-W", ".", "-m", modulePath, "-y", "generate"])
       .withExec(["dagger", "-W", ".", "-m", modulePath, "check"])
     let output = verified
       .withExec([

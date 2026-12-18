@@ -44,12 +44,21 @@ type Mod {
   }
 
   """
+  Whether this module has a native manifest, which keeps its engine version and
+  dependencies in dang.toml.
+  """
+  let native: Boolean! {
+    DangSdk().isNative(ws.withWorkdir(rootPath))
+  }
+
+  """
   Manage this module's Dagger dependencies.
   """
   deps: ModDeps! {
     ModDeps(
       path: rootPath,
       ws: ws,
+      native: native,
     )
   }
 
@@ -60,6 +69,7 @@ type Mod {
     ModEngine(
       path: rootPath,
       ws: ws,
+      native: native,
     )
   }
 
