@@ -21,9 +21,10 @@ type CollectionsTest {
       .withDirectory("/work", testWorkspace)
       .withWorkdir("/work")
       .withExec(["git", "init", "--quiet"])
-      .withExec(["dagger", "-y", "generate"])
+      .withExec(["dagger", "-y", "generate"], disableDaggerInDagger: true)
     let result = generated.withExec(
       ["dagger", "api", "query", "-m", ".dagger/modules/e2e/fixtures/collections"],
+      disableDaggerInDagger: true,
       stdin: ```graphql
         { items { subset(keys: ["b"]) {
           keys
