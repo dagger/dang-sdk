@@ -364,13 +364,14 @@ type DangSdk {
   }
 
   """
-  Return true when the dagger-module.toml at ws.cwd has a native entrypoint.
+  Return true when the dagger-module.toml at ws.cwd has a native or a Dang
+  entrypoint, whose module declares its dependencies in dang.toml.
   """
   let isNative(ws: Workspace!): Boolean! {
     let manifest = tomlJSON(if (exists(ws, "dagger-module.toml")) { ws.file("dagger-module.toml").contents } else { "" })
     manifest.fields.contains("entrypoint") and
       manifest.field(["entrypoint"]).fields.contains("kind") and
-      manifest.field(["entrypoint", "kind"]).asString == "native"
+      ["native", "dang"].contains(manifest.field(["entrypoint", "kind"]).asString)
   }
 
   """

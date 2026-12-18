@@ -59,7 +59,19 @@ type Mod {
       path: rootPath,
       ws: ws,
       native: native,
+      dangTomlDir: dangTomlDir,
     )
+  }
+
+  """
+  Workspace-relative directory of the dang.toml that declares this module's
+  dependencies, as the engine finds it from the module's code directory.
+  """
+  let dangTomlDir: String! {
+    let sdk = DangSdk()
+    let moduleWs = ws.withWorkdir(rootPath)
+    let manifest = sdk.manifestValue(moduleWs.directory(".", include: ["dagger-module.toml", "dagger.json"]), ".")
+    sdk.inScope(rootPath, sdk.moduleConfigDir(moduleWs, sdk.codeDir(manifest)))
   }
 
   """

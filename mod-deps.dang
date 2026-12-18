@@ -19,6 +19,11 @@ type ModDeps {
   let native: Boolean!
 
   """
+  Workspace-relative directory of the dang.toml of a native module.
+  """
+  let dangTomlDir: String!
+
+  """
   Return dependency names when present, otherwise dependency sources.
   """
   list: [String!]! {
@@ -163,14 +168,14 @@ type ModDeps {
   Return dang.toml as a JSON value.
   """
   let dangConfig: Dagger.JSONValue! {
-    DangSdk().tomlJSON(ws.withWorkdir(path).file("dang.toml").contents)
+    DangSdk().tomlJSON(ws.withWorkdir(dangTomlDir).file("dang.toml").contents)
   }
 
   """
   Return the path in dang.toml of the Dagger import that serves the modules.
   """
   let daggerImportPath: [String!]! {
-    ["imports", DangSdk().daggerImportName(ws.withWorkdir(path))]
+    ["imports", DangSdk().daggerImportName(ws.withWorkdir(dangTomlDir))]
   }
 
   """
@@ -266,7 +271,7 @@ type ModDeps {
       if (dependencies.isEmpty) { json.withContents("null" :: Dagger.JSON!) } else { modules },
     )
     let sdk = DangSdk()
-    let moduleWs = ws.withWorkdir(path)
+    let moduleWs = ws.withWorkdir(dangTomlDir)
     let edited = directory.withNewFile("dang.toml", TOML.encode(JSON.decode(toString(config.contents)))).file("dang.toml")
     let written = sdkHelpers.dangConfig(loadToml: edited).withVersion(sdk.nativeDangVersion(moduleWs)).generate(moduleWs)
     # A changeset is measured from its workspace's cwd, so return to the caller's.

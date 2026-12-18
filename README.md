@@ -132,7 +132,9 @@ dagger module client rm <module>
 ## Direct Module Helpers
 
 The module keeps direct helpers for legacy `dagger.json` modules. For a native
-module, the helpers read and write `dang.toml` instead. Calls that return a
+module, or one with a Dang entrypoint, the helpers read and write `dang.toml`
+instead: the one nearest to the module's code directory, as the engine reads
+it. Calls that return a
 `Changeset` show the diff and ask for confirmation.
 
 List dependencies:
