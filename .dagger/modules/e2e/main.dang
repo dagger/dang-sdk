@@ -8,9 +8,9 @@ type E2e {
 
   """
   Git ref used to build the target engine: a dagger/dagger main commit with
-  dagger/dagger#15587, until a release contains it.
+  dagger/dagger#15621, until a release contains it.
   """
-  targetEngineRef: String! = "5029f77a415816d01ae0c58fa6d70403ff884145"
+  targetEngineRef: String! = "972ab2964c528a8df6f004ef32c073ec3daeb575"
 
   let engineRepository: String! = "https://github.com/dagger/dagger"
   let modulePath: String! = ".tmp/e2e-module"
@@ -56,7 +56,7 @@ type E2e {
         "e2e-module",
         "--path",
         modulePath,
-      ])
+      ], disableDaggerInDagger: true)
 
     assert("module init did not write dagger-module.toml") {
       initialized.exists("/work/" + modulePath + "/dagger-module.toml")
@@ -81,7 +81,7 @@ type E2e {
       "--path",
       modulePath,
       "--fat",
-    ])
+    ], disableDaggerInDagger: true)
     assert("fat generation did not create dagger.json") {
       fat.exists("/work/" + modulePath + "/dagger.json")
     }
@@ -99,7 +99,7 @@ type E2e {
       "--path",
       modulePath,
       "--fat=false",
-    ])
+    ], disableDaggerInDagger: true)
     assert("thin generation did not remove dagger.json") {
       !thin.exists("/work/" + modulePath + "/dagger.json")
     }
@@ -110,9 +110,9 @@ type E2e {
         "-W",
         ".",
         "check",
-      ])
-      .withExec(["dagger", "-W", ".", "-m", modulePath, "-y", "generate"])
-      .withExec(["dagger", "-W", ".", "-m", modulePath, "check"])
+      ], disableDaggerInDagger: true)
+      .withExec(["dagger", "-W", ".", "-m", modulePath, "-y", "generate"], disableDaggerInDagger: true)
+      .withExec(["dagger", "-W", ".", "-m", modulePath, "check"], disableDaggerInDagger: true)
     let output = verified
       .withExec([
         "dagger",
@@ -126,7 +126,7 @@ type E2e {
         "--args",
         "sh,my-tests.sh",
         "stdout",
-      ])
+      ], disableDaggerInDagger: true)
       .stdout
       .trimSuffix("\n")
     assert("generated test returned an unexpected result: " + output) {
@@ -144,6 +144,7 @@ type E2e {
         "--chaos-mode=true",
         "my-check",
       ],
+      disableDaggerInDagger: true,
       expect: ReturnType.ANY,
     )
     assert("chaos mode check succeeded") {
