@@ -27,7 +27,7 @@ type DangSdk {
       null
     } else {
       let base = configDir(found, "dagger-module.toml")
-      let runtime = ws.moduleSource("/" + base).sdk.source rescue { err: Error => "" }
+      let runtime = ws.moduleSource("/" + base).sdk.source rescue { err: Error! => "" }
       if (runtime == "dang") { base } else { null }
     }
   }
@@ -304,7 +304,7 @@ type DangSdk {
   let validateConfig(ws: Workspace!, base: String!, requestedPath: String!): String! {
     # A config that declares no runtime at all has no sdk to read, so treat an
     # unreadable runtime the same as a foreign one.
-    let runtime = ws.moduleSource("/" + base).sdk.source rescue { err: Error => "" }
+    let runtime = ws.moduleSource("/" + base).sdk.source rescue { err: Error! => "" }
     if (runtime == "dang") {
       base
     } else {
