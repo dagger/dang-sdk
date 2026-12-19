@@ -10,8 +10,7 @@ type DangSdk {
 
   """
   Generate a fat module that includes dagger.json for older engines.
-  By default, generated modules require Dagger v1.0.0-beta.3 or later. A native
-  module has no dagger.json.
+  By default, generated modules require Dagger v1.0.0-beta.3 or later.
   """
   fat: Boolean! = false
 
@@ -111,41 +110,56 @@ type DangSdk {
   """
   Replace the module dependency set with the complete client set.
 
-  A module whose Dagger version is at least nativeVersion gets a native
-  manifest, with its version and dependencies in dang.toml. Other modules keep
-  the legacy runtime. Other fields of an existing manifest are kept.
+  A module with a native manifest goes back to the legacy runtime. Other fields
+  of an existing manifest are kept.
   """
   let generateScopeClients(ws: Workspace!, name: String!, clients: [ModuleSource!]!): Workspace! {
-    let manifest = sdkHelpers.loadModuleManifest(ws).withName(name)
-    let legacy = manifest.withLegacyDangRuntime.withLegacyRuntimeDependencies(modules: clients)
+    let input = if (isNative(ws)) { legacyWorkspace(ws) } else { ws }
+    sdkHelpers.loadModuleManifest(input)
+      .withName(name)
+      .withLegacyDangRuntime
+      .withLegacyRuntimeDependencies(modules: clients)
+      .generate(input, lock: lock, legacyJson: fat)
+  }
+
+  """
+  Return ws with the native manifest at its cwd turned into a legacy one,
+  without its entrypoint, with the Dagger version and the modules that its
+  dang.toml declares. The modules leave dang.toml.
+
+  dang-sdk v1.1.0 wrote native manifests, and dagger/dagger#15627 removes their
+  entrypoint kind. Moving the modules keeps their configured names.
+  """
+  let legacyWorkspace(ws: Workspace!): Workspace! {
+    let version = sdkHelpers.loadDangConfig(ws).daggerImports.{{version}}
+      .map { i => i.version ?? "" }
+      .filter { v => v != "" }[0]
+    let modules = if (version == null) {
+      [] :: [String!]!
+    } else {
+      let daggerImport = tomlJSON(dangToml(ws)).field(["imports", daggerImportName(ws)])
+      if (daggerImport.fields.contains("modules")) {
+        let declared = daggerImport.field(["modules"])
+        declared.fields.map { key => toString(declared.field([key]).withField(["name"], json.newString(key)).contents) }
+      } else {
+        [] :: [String!]!
+      }
+    }
+    let absent = json.withContents("null" :: Dagger.JSON!)
+    let fields = tomlJSON(ws.file("dagger-module.toml").contents)
+      .withField(["entrypoint"], absent)
+      .withField(["engineVersion"], if (version == null) { absent } else { json.newString(version ?? "") })
+      .withField(["dependencies"], if (modules.isEmpty) {
+        absent
+      } else {
+        json.withContents(("[" + modules.join(",") + "]") :: Dagger.JSON!)
+      })
     let config = sdkHelpers.loadDangConfig(ws)
-    let legacyFields = tomlJSON(legacy.generate(ws).file("dagger-module.toml").contents)
-    let version = config.daggerImports.{{version}}.map { i => i.version ?? "" }.filter { v => v != "" }[0] ??
-      legacyFields.field(["engineVersion"]).asString
-    # The engine ignores include in a native manifest, which sees only the module directory.
-    let includesOutside = if (legacyFields.fields.contains("include")) {
-      legacyFields.field(["include"]).asArray.{{asString}}.map { p => p.asString }
-        .filter { p => !p.hasPrefix("!") and p.containsMatch(`(^|/)\.\.(/|$)`) }.length > 0
-    } else {
-      false
-    }
-    let blocker = ["source", "disableDefaultFunctionCaching"].find { field => legacyFields.fields.contains(field) } ??
-      (if (includesOutside) { "include" } else { null })
-    if (isNative(ws)) {
-      requireNativeVersion(version)
-    }
-    if (!supportsNative(version)) {
-      legacy.generate(ws, lock: lock, legacyJson: fat)
-    } else if (blocker != null) {
-      print("dang-sdk: " + name + " keeps the legacy runtime: a native manifest has no " + (blocker ?? ""))
-      legacy.generate(ws, lock: lock, legacyJson: fat)
-    } else {
-      let importName = daggerImportName(ws)
-      let native = config.withDaggerImport(importName, version)
-        .withDaggerModules(ws, importName, clients, manifest: manifest, lock: lock)
-        .withVersion(nativeDangVersion(ws))
-      manifest.withoutLegacyFields.withNativeEntrypoint.generate(changedConfig(ws, native.generate(ws)), legacyJson: false)
-    }
+      .withDaggerModules(ws, daggerImportName(ws), [] :: [ModuleSource!]!)
+      .withVersion(nativeDangVersion(ws))
+    # TOML.encode drops nulls.
+    changedConfig(ws, config.generate(ws))
+      .withNewFile("dagger-module.toml", TOML.encode(JSON.decode(toString(fields.contents))))
   }
 
   """

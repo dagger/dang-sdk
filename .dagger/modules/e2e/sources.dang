@@ -14,8 +14,8 @@ type ScopeSourcesTest {
         {"name": "module", "engineVersion": "v1.0.0-beta.11", "sdk": {"source": "dang"}}
         ```)
       .withNewFile("module/main.dang", "type Module {}\n")
-      # A module whose Dagger version only its dang.toml declares.
-      .withNewFile("native/dagger-module.toml", manifest("native"))
+      # A native manifest, which generation turns back into a legacy one from its dang.toml.
+      .withNewFile("native/dagger-module.toml", "name = \"native\"\n\n[entrypoint]\nkind = \"native\"\n")
       .withNewFile("native/dang.toml", "[imports.Dagger]\ndagger = \"v1.0.0-beta.33\"\n")
       .withNewFile("native/main.dang", "type Native {}\n")
       # A module that is yet to be started, over a file in its way.
