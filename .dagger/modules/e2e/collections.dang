@@ -1,6 +1,6 @@
 type CollectionsTest {
   """Engine commit with collection projection and base state support."""
-  engineRef: String! = "5029f77a415816d01ae0c58fa6d70403ff884145"
+  engineRef: String! = "972ab2964c528a8df6f004ef32c073ec3daeb575"
 
   """SDK generation preserves collection declarations and their runtime state."""
   run(ws: Workspace!): Void @check {
@@ -21,9 +21,10 @@ type CollectionsTest {
       .withDirectory("/work", testWorkspace)
       .withWorkdir("/work")
       .withExec(["git", "init", "--quiet"])
-      .withExec(["dagger", "-y", "generate"])
+      .withExec(["dagger", "-y", "generate"], disableDaggerInDagger: true)
     let result = generated.withExec(
       ["dagger", "api", "query", "-m", ".dagger/modules/e2e/fixtures/collections"],
+      disableDaggerInDagger: true,
       stdin: ```graphql
         { items { subset(keys: ["b"]) {
           keys

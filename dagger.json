@@ -1,13 +1,13 @@
 {
   "name": "dang-sdk",
-  "engineVersion": "v1.0.0-beta.11",
+  "engineVersion": "v1.0.0-beta.34",
   "sdk": {
     "source": "dang"
   },
   "dependencies": [
     {
       "name": "sdk-helpers",
-      "source": "dagger.io/sdk/helpers@v1.0.15"
+      "source": "dagger.io/sdk/helpers@v1.0.16"
     }
   ]
 }
