@@ -1,13 +1,1 @@
 name = "e2e"
-engineVersion = "v1.0.0-0"
-
-[runtime]
-  source = "dang"
-
-[[dependencies]]
-  name = "dagger-dev"
-  source = "github.com/dagger/dagger/.dagger/modules/dagger-dev@5029f77a415816d01ae0c58fa6d70403ff884145"
-
-[[dependencies]]
-  name = "dang-sdk"
-  source = "../../.."

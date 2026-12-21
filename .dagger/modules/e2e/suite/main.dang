@@ -94,7 +94,7 @@ type E2e {
   """
   let lookupFailure(ws: Workspace!, path: String!): String! {
     dangSdk.mod(ws, path: path).rootPath rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
   }
 
@@ -610,7 +610,7 @@ type E2e {
     assertOnlyConfigChanged(removed, "app/dang.toml")
     assertNotContains(removed.after.file("app/dang.toml").contents, "modules", "removing left the module in dang.toml")
 
-    let unnamed = deps.add(source: "../other").modifiedPaths.join(",") rescue { err: Error => err.message }
+    let unnamed = deps.add(source: "../other").modifiedPaths.join(",") rescue { err: Error! => err.message }
     assertContains(unnamed, "pass a name", "adding an unnamed native dependency should fail")
 
     null
@@ -622,7 +622,7 @@ type E2e {
   """
   let updateFailure(ws: Workspace!, name: String!): String! {
     dangSdk.mod(ws, path: depsModulePath).deps.update(name: name).modifiedPaths.join(",") rescue {
-      err: Error => err.message
+      err: Error! => err.message
     }
   }
 }
