@@ -18,6 +18,7 @@
 ["","git-sha",["github.com/dagger/dagger","refs/tags/v1.0.0"],"fdc58037bbb4d5e647b2b3ef180355209be00e0e"]
 ["","git-sha",["github.com/dagger/dagger","refs/tags/v1.0.0-beta.34"],"a11a2161608ba9e89a457865704b92245fd9ccde"]
 ["","git-sha",["github.com/dagger/dagger","sdk-ux-module-max"],"7e6fc93c86f0bf0eebae8c2c74a249c3b5cc451f"]
+["","git-sha",["github.com/dagger/dagger","v1.0.0"],"fdc58037bbb4d5e647b2b3ef180355209be00e0e"]
 ["","git-sha",["github.com/dagger/dagger","v1.0.0-beta.34"],"a11a2161608ba9e89a457865704b92245fd9ccde"]
 ["","git-sha",["github.com/dagger/go","refs/tags/v0.7.0"],"164221aa9154b7162eba3dd840622967ae5b5b14"]
 ["","git-sha",["github.com/dagger/sdk-helpers","refs/tags/v1.0.13"],"7472f0a11f0e7adfbe3241bf5275c85d0afec378"]
