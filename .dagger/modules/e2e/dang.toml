@@ -3,12 +3,12 @@ dang = "2.5"
 [imports]
 
 [imports.Dagger]
-dagger = "v1.0.0-beta.34"
+dagger = "v1.0.0"
 
 [imports.Dagger.modules]
 
 [imports.Dagger.modules.dagger-dev]
-source = "github.com/dagger/dagger/.dagger/modules/dagger-dev@v1.0.0-beta.34"
+source = "github.com/dagger/dagger/.dagger/modules/dagger-dev@v1.0.0"
 
 [imports.Dagger.modules.dang-sdk]
 source = "../../.."
