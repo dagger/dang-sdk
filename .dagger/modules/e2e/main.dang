@@ -7,9 +7,9 @@ type E2e {
   scopeSources: ScopeSourcesTest! { ScopeSourcesTest() }
 
   """
-  Git ref used to build the target engine: v1.0.0-beta.34.
+  Git ref used to build the target engine: v1.0.0.
   """
-  targetEngineRef: String! = "v1.0.0-beta.34"
+  targetEngineRef: String! = "v1.0.0"
 
   let engineRepository: String! = "https://github.com/dagger/dagger"
   let modulePath: String! = ".tmp/e2e-module"

@@ -10,7 +10,7 @@ type DangSdk {
 
   """
   Generate a fat module that includes dagger.json for older engines.
-  By default, generated modules require Dagger v1.0.0-beta.3 or later. A native
+  By default, generated modules require Dagger v1.0.0 or later. A native
   module has no dagger.json.
   """
   fat: Boolean! = false
